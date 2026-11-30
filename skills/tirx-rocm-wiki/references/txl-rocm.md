@@ -49,8 +49,15 @@ f = k.compile()                           # gfx950 target + the entry's llvm-opt
   after issuing the stage's `n` vector-memory loads; `other_loads(n)` for loads outside the ring
   (they count toward vmcnt too); `acquire(stage)` emits `s_waitcnt vmcnt(<loads issued after
   that stage>)` + `s_barrier` and returns the slot. Stage numbers are trace-time integers: unroll
-  the stage loop by the slot count inside a `txl.serial` loop (see `txl_bf16_gemm.py`). Refilling
-  a slot that a wave may still be reading raises at trace time.
+  the stage loop by the slot count inside a `txl.serial` loop (see `txl_bf16_gemm.py`).
+- Regions: `LdsRing(slots, regions=("x", "y"))` with `slots[i] = {"x": buf, "y": buf}` lets
+  parts of a slot be filled and released separately: `issued(stage, n, region)`,
+  `sync((stage, region), ...)` (one wait covering all listed regions + `s_barrier`),
+  `read(stage, region)` (marks the read, returns the buffer), `wait(...)` (no barrier),
+  `acquire(stage, region)` = `sync` + `read`.
+- Trace-time checks: reading a region before a `sync` covered its loads, and refilling a
+  region that was read since the last barrier, both raise -- the two ways a hand-written
+  `s_waitcnt` / `s_barrier` schedule races.
 - `interleave(n_mfma, fillers, lead=(mask, n))` emits `sched_group_barrier` groups placing one
   filler (`SG.DS_READ`, `SG.VMEM_READ`, ...) between near-equal runs of MFMAs; `alternate(a, b)`
   merges filler lists round-robin.

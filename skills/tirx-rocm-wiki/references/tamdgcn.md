@@ -30,10 +30,46 @@ outside another MFMA until it has been written back — `wait=True` puts the req
 |---|---|---|
 | `global_load_lds(src_addr, lds_addr, size=16, offset=0, aux=0)` | `global_load_lds_dword{,x2,x3,x4}` | lane i copies `size` bytes from its `src_addr` to `lds_addr + offset + i*size`; `lds_addr` must be wave-uniform (goes to M0); tracked by vmcnt |
 | `buffer_load_lds(base_addr, num_records, lds_addr, voffset, soffset=0, size=16, offset=0, aux=0)` | `buffer_load_dword* ... lds` | raw buffer resource over `[base, base+num_records)` built in SGPRs; per-lane 32-bit `voffset` (keep it loop-invariant), uniform `soffset` carries the moving part; out-of-range lanes read 0 |
-| `ds_read_tr16_b64(lds_addr)` | `ds_read_b64_tr_b16` | transposing LDS read, returns `int16x4` |
+| `load(ptr, ty, nt=False, scope=None, order="relaxed")` | `global_load_dword*` / `ds_read_b*` | `scope` makes it an atomic load (at most 8 bytes): workgroup / agent / system -> `sc0` / `sc1` / `sc0 sc1`; `order="acquire"` invalidates stale lines |
+| `store(ptr, value, nt=False, scope=None, order="relaxed")` | `global_store_dword*` / `ds_write_b*` | as `load`; `order="release"` writes back earlier stores first |
+| `buffer_load(...)` / `buffer_store(...)` `aux=` | `buffer_*_dword*` | cache policy for any width: `CPOL.SC0` / `SC1` / `NT`, scopes `CPOL.WORKGROUP` / `AGENT` / `SYSTEM` |
+| `ds_read_tr16_b64(lds_addr)` | `ds_read_b64_tr_b16` | transposing LDS read, `int16x4` (4 x 16-bit) |
+| `ds_read_tr8_b64(lds_addr)` | `ds_read_b64_tr_b8` | `int32x2` (8 x 8-bit, e.g. fp8 V^T) |
+| `ds_read_tr4_b64(lds_addr)` | `ds_read_b64_tr_b4` | `int32x2` (16 x 4-bit, fp4) |
+| `ds_read_tr6_b96(lds_addr)` | `ds_read_b96_tr_b6` | `int32x3` (16 x 6-bit, fp6); row addresses 16-byte aligned |
 
 Addresses are `T.address_of(buf[index])`. Ordinary loads / stores of `T.Ramp`
 vectors produce `global_load_dwordx4`, `ds_read_b128`, `ds_write_b128` etc.
+
+Transposing reads (measured on MI355X): each lane passes the address of a row of N elements
+(N = 4 / 8 / 16 / 16 for the 16 / 8 / 4 / 6-bit forms). Within each 16-lane block starting at
+lane B, lane l receives as its element e = 0..N-1 element `l mod N` of the row of lane
+`B + (16 / N) * e + (l mod 16) // N`. With N = 16 that is a plain 16 x 16 transpose of the
+block. EXEC must be all ones.
+
+## Atomics and the memory model
+
+| Call | Effect |
+|---|---|
+| `atomic(op, ptr, value, scope="agent", order="relaxed")` | LLVM `atomicrmw` on global or LDS memory, returns the old value; `op` add / sub / and / or / xor / max / min / umax / umin / xchg (integers), fadd / fmax / fmin (floats) |
+| `atomic_cas(ptr, compare, value, scope=, order=)` | compare-and-swap, returns the old value |
+| `fence(order="acq_rel", scope="agent")` | LLVM `fence` |
+
+Scopes: `wavefront`, `workgroup`, `agent` (the whole GPU), `system`. Orders: `relaxed`,
+`acquire`, `release`, `acq_rel`, `seq_cst`. LLVM inserts the gfx950 cache maintenance: an
+agent-scope release writes back this wave's earlier stores (`buffer_wbl2 sc1`) and an acquire
+invalidates stale lines (`buffer_inv sc1`). That is what makes data written on one XCD visible
+on another; plain accesses and `sc0`-only atomics stay inside one XCD's L2.
+
+Merging split results without waiting (the last arriver merges): every split stores its
+partial with plain stores, then one lane takes a ticket with
+`old = atomic("add", ticket_ptr, 1, scope="agent", order="acq_rel")`; the workgroup that sees
+`old == splits - 1` reads all partials (plain loads after the acquire), writes the result and
+resets the ticket with `store(ticket_ptr, 0, scope="agent")`. With several waves per
+workgroup, every wave must finish its partial stores before the ticket (`s_waitcnt(vmcnt=0)`
+then `s_barrier()`), and the merging workgroup broadcasts `old` (LDS or `readlane`) before any
+wave reads partials. No workgroup ever waits for another. Tested in
+tests/python/backend/rocm/codegen/test_amdgcn_memory.py (8 splits on 8 different XCDs).
 
 ## Synchronization and scheduling
 

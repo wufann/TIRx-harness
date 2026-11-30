@@ -19,7 +19,8 @@
   correctness must not depend on which XCD or CU a workgroup runs on, on co-residency,
   or on dispatch order. Mapping work to XCDs for cache locality is fine as a performance
   choice. Merge split results with a separate kernel, or let the last-arriving workgroup
-  merge without waiting (an atomic ticket with device-scope release / acquire). Scratch
+  merge without waiting (`T.amdgcn.atomic("add", ticket, 1, scope="agent",
+  order="acq_rel")`, see the tirx-rocm-wiki dialect page). Scratch
   state may carry over between calls only if every call leaves it ready for the next
   (e.g. the last arriver resets its counter); a call must not depend on a host-side
   call count.

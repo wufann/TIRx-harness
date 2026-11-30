@@ -26,9 +26,35 @@ def render(name: str, /, **slots: str) -> str:
     return render_file(_PROMPTS_DIR / f"{name}.md", **slots)
 
 
+_ROCM_SEARCH_REFERENCES = """\
+One deliberate source of invention: survey the CDNA4 ISA reference in
+`tirx-rocm-wiki` broadly, not only the instructions the current candidate
+already uses. An instruction, operand form or scheduling control you had not
+considered may suggest a different kernel structure or a cheaper local step.
+
+Study the gfx950 kernels under `tirx_kernels/rocm/` and the vocabulary notes in
+`tirx-rocm-wiki` (aiter, hipBLASLt and HipKittens patterns, and what the LLVM
+AMDGPU backend does with them) for tactics that transfer to this workload."""
+
+_ROCM_RESEARCH_DEBUGGING = """\
+- Proactively use `tirx-rocm-wiki` to research the authoring API (the TIRx-lite
+  ROCm entry or TVMScript), the `T.amdgcn` dialect, gfx950 instruction semantics,
+  MFMA operand layouts and the LLVM AMDGPU backend behaviour recorded there.
+- For each major optimization direction, invoke `tirx-rocm-profile-kernel`: read
+  the generated ISA of the hot loop, measure, use hardware counters when needed,
+  preserve artifacts, and rerun after the change.
+- Invoke `tirx-rocm-debug-kernel` for failures, hangs, suspect results, or changes
+  affecting waitcnt / barrier placement, LDS sharing or numerical behavior, then
+  run the normal benchmark correctness check.
+- Reading guides or suggesting commands is not evidence; run the tools."""
+
+
 def kernel_authoring_contract(task: Task) -> str:
     if task.kernel_authoring == "TIRx-lite":
-        return render("rule_tirx_lite_authoring").rstrip("\n")
+        rule = render("rule_tirx_lite_authoring").rstrip("\n")
+        if task.platform == "rocm":
+            rule += "\n" + render("rule_tirx_lite_rocm").rstrip("\n")
+        return rule
     if task.kernel_authoring == "TIRx-amdgcn":
         return render("rule_tirx_amdgcn_authoring").rstrip("\n")
     if task.kernel_authoring == "task":
@@ -40,6 +66,8 @@ def kernel_authoring_contract(task: Task) -> str:
 
 
 def kernel_search_references(task: Task) -> str:
+    if task.platform == "rocm" and task.kernel_authoring in ("TIRx-lite", "TIRx-amdgcn"):
+        return _ROCM_SEARCH_REFERENCES
     if task.kernel_authoring == "TIRx-lite":
         return """\
 One deliberate source of invention: survey the PTX ISA manual in
@@ -51,16 +79,6 @@ micro-optimizations only.
 
 Study the canonical kernels and their notes in `tirx-wiki` for optimization
 ideas and tactics that transfer to this workload."""
-    if task.kernel_authoring == "TIRx-amdgcn":
-        return """\
-One deliberate source of invention: survey the CDNA4 ISA reference in
-`tirx-rocm-wiki` broadly, not only the instructions the current candidate
-already uses. An instruction, operand form or scheduling control you had not
-considered may suggest a different kernel structure or a cheaper local step.
-
-Study the gfx950 kernels under `tirx_kernels/rocm/` and the vocabulary notes in
-`tirx-rocm-wiki` (aiter, hipBLASLt and HipKittens patterns, and what the LLVM
-AMDGPU backend does with them) for tactics that transfer to this workload."""
     if task.kernel_authoring == "task":
         return """\
 Use `KernelWiki` and the selected implementation stack's authoritative
@@ -72,6 +90,8 @@ a kernel written in another authoring stack."""
 
 
 def kernel_research_debugging_contract(task: Task) -> str:
+    if task.platform == "rocm" and task.kernel_authoring in ("TIRx-lite", "TIRx-amdgcn"):
+        return _ROCM_RESEARCH_DEBUGGING
     if task.kernel_authoring == "TIRx-lite":
         return """\
 - Proactively use `tirx-wiki` to research relevant TIRx-lite/TIRx APIs, canonical
@@ -84,18 +104,6 @@ def kernel_research_debugging_contract(task: Task) -> str:
   applicable TIRx correctness tools and the normal benchmark correctness check.
 - If a performance change affects synchronization or shared state, use both
   operational skills. Reading guides or suggesting commands is not evidence."""
-    if task.kernel_authoring == "TIRx-amdgcn":
-        return """\
-- Proactively use `tirx-rocm-wiki` to research the T.amdgcn dialect, TVMScript
-  constructs, gfx950 instruction semantics, MFMA operand layouts and the LLVM
-  AMDGPU backend behaviour recorded there.
-- For each major optimization direction, invoke `tirx-rocm-profile-kernel`: read
-  the generated ISA of the hot loop, measure, use hardware counters when needed,
-  preserve artifacts, and rerun after the change.
-- Invoke `tirx-rocm-debug-kernel` for failures, hangs, suspect results, or changes
-  affecting waitcnt / barrier placement, LDS sharing or numerical behavior, then
-  run the normal benchmark correctness check.
-- Reading guides or suggesting commands is not evidence; run the tools."""
     if task.kernel_authoring == "task":
         return """\
 - Proactively use `KernelWiki` to research the selected implementation stack,

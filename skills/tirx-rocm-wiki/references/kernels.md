@@ -4,6 +4,10 @@ Installed with the run's kernel package
 (`python -c "import tirx_kernels.rocm as m; print(m.__path__[0])"`). Study, copy and
 modify them; a candidate must carry its own copy rather than import them.
 
+`txl_bf16_gemm.py` and `txl_mxfp4_gemm.py` are the TIRx-lite forms of the recommended
+variants below (same algorithm, bit-identical results, same speed); start from those when
+writing TIRx-lite. The TVMScript files keep the full variant sets and their measurements.
+
 ## bf16_gemm.py — BF16 TN GEMM
 
 `make_gemm_v1(M, N, K, variant)` returns a `@T.function` computing

@@ -1,7 +1,8 @@
 # Workload declarations
 
 Tasks with `platform: rocm` run on AMD Instinct MI355X (gfx950) with
-`kernel_authoring: TIRx-amdgcn` (TVMScript with the `T.amdgcn` dialect) and the
+`kernel_authoring: TIRx-lite` (its ROCm entry and the `txl.amdgcn` dialect; the
+`TIRx-amdgcn` mode, raw TVMScript with `T.amdgcn`, remains available) and the
 `rocm_flow` toolset: `fp16_gemm_floor_mi355x` (hipBLASLt baseline) and
 `mxfp4_gemm_qwen38_shared_gate_up_m8192` (aiter `gemm_a4w4` baseline). Prepare them
 inside the ROCm dev container with `python -m evolution.cli init --task <name>` from a

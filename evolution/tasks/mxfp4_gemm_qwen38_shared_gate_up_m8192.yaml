@@ -1,7 +1,7 @@
 name: mxfp4_gemm_qwen38_shared_gate_up_m8192
 workload_dir: candidates/mxfp4_gemm_qwen38_shared_gate_up_m8192
 platform: rocm
-kernel_authoring: TIRx-amdgcn
+kernel_authoring: TIRx-lite
 sota_baseline:
   name: aiter_gemm_a4w4
 bench_timeout_s: 600

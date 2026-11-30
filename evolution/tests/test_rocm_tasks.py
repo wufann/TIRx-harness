@@ -27,7 +27,7 @@ ROCM_TASKS = ["fp16_gemm_floor_mi355x", "mxfp4_gemm_qwen38_shared_gate_up_m8192"
 def test_rocm_task_declaration(name):
     task = load_task(task_path(REPO_ROOT, name))
     assert task.platform == "rocm"
-    assert task.kernel_authoring == "TIRx-amdgcn"
+    assert task.kernel_authoring == "TIRx-lite"
     assert adapter.workload_key(task.workload_dir) in adapter.PACKAGED
     toolset = load_toolset(toolset_path(REPO_ROOT, PLATFORM_TOOLSETS[task.platform]))
     assert all(skill.startswith("tirx-rocm-") for skill in toolset.skills)
@@ -38,9 +38,22 @@ def test_rocm_task_declaration(name):
 def test_authoring_must_match_platform(tmp_path):
     source = task_path(REPO_ROOT, ROCM_TASKS[0]).read_text()
     path = tmp_path / "bad.yaml"
-    path.write_text(source.replace("kernel_authoring: TIRx-amdgcn", "kernel_authoring: TIRx-lite"))
-    with pytest.raises(ValueError, match="does not target rocm"):
+    path.write_text(
+        source.replace("platform: rocm", "platform: cuda").replace(
+            "kernel_authoring: TIRx-lite", "kernel_authoring: TIRx-amdgcn"
+        )
+    )
+    with pytest.raises(ValueError, match="does not target cuda"):
         load_task(path)
+
+
+def test_amdgcn_authoring_still_renders(tmp_path):
+    """The TVMScript + T.amdgcn mode remains available for ROCm tasks."""
+    task = load_task(task_path(REPO_ROOT, ROCM_TASKS[1]))
+    task.kernel_authoring = "TIRx-amdgcn"
+    toolset = load_toolset(toolset_path(REPO_ROOT, "rocm_flow"))
+    prompt = cli._prompt(task=task, toolset=toolset, worktree=tmp_path)
+    assert "@T.function" in prompt and "txl.rocm" not in prompt
 
 
 @pytest.mark.parametrize("name", ROCM_TASKS)
@@ -52,7 +65,8 @@ def test_rocm_prompt(name, tmp_path):
     assert "rocm-smi" in prompt
     assert "CUDA_VISIBLE_DEVICES" not in prompt
     assert "nvidia-smi" not in prompt
-    assert "T.amdgcn" in prompt and "tirx-rocm-wiki" in prompt
+    assert "txl.rocm.LaunchConfig" in prompt and "@txl.kernel" in prompt
+    assert "tirx-rocm-wiki" in prompt and "tirx-rocm-profile-kernel" in prompt
     assert "{{" not in prompt
 
 

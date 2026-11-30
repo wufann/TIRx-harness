@@ -21,9 +21,9 @@ KERNEL_AUTHORING_MODES: frozenset[str] = frozenset({"TIRx-lite", "TIRx-amdgcn", 
 
 # GPU platform of a task -> the toolset that installs its skills and shared bans.
 PLATFORM_TOOLSETS: dict[str, str] = {"cuda": "kda_flow", "rocm": "rocm_flow"}
-# TIRx-lite targets CUDA only; ROCm kernels are TVMScript with the T.amdgcn dialect.
+# TIRx-lite has CUDA and ROCm entries; TIRx-amdgcn is TVMScript with the T.amdgcn dialect.
 _AUTHORING_PLATFORMS: dict[str, frozenset[str]] = {
-    "TIRx-lite": frozenset({"cuda"}),
+    "TIRx-lite": frozenset({"cuda", "rocm"}),
     "TIRx-amdgcn": frozenset({"rocm"}),
     "task": frozenset(PLATFORM_TOOLSETS),
 }

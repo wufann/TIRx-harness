@@ -1,7 +1,7 @@
 name: fp16_gemm_floor_mi355x
 workload_dir: candidates/fp16_gemm_floor_mi355x
 platform: rocm
-kernel_authoring: TIRx-amdgcn
+kernel_authoring: TIRx-lite
 sota_baseline:
   name: hipblaslt
 bench_timeout_s: 600

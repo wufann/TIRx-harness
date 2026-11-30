@@ -1,12 +1,12 @@
 ---
 name: tirx-rocm-wiki
 description: >
-  Reference for writing gfx950 (AMD Instinct MI350X / MI355X, CDNA4) kernels in TIRx
-  TVMScript with the T.amdgcn dialect: dialect API, MFMA operand layouts, memory and
-  synchronization rules, what the LLVM AMDGPU backend does with explicit control,
-  production kernel patterns (aiter, hipBLASLt, HipKittens) and the gfx950 GEMMs in
-  tirx_kernels/rocm. Pair it with tirx-rocm-debug-kernel or tirx-rocm-profile-kernel
-  for runnable diagnosis or measurement.
+  Reference for writing gfx950 (AMD Instinct MI350X / MI355X, CDNA4) kernels in TIRx-lite
+  (txl.rocm entry) or TIRx TVMScript with the T.amdgcn dialect: authoring API, dialect API,
+  MFMA operand layouts, memory and synchronization rules, what the LLVM AMDGPU backend does
+  with explicit control, production kernel patterns (aiter, hipBLASLt, HipKittens) and the
+  gfx950 GEMMs in tirx_kernels/rocm. Pair it with tirx-rocm-debug-kernel or
+  tirx-rocm-profile-kernel for runnable diagnosis or measurement.
 ---
 
 # TIRx ROCm Wiki
@@ -24,7 +24,8 @@ Keep this skill for knowledge and source lookup.
 
 | Question | Open |
 |---|---|
-| How do I write a kernel entry, allocate LDS / registers, launch threads? | [TVMScript on ROCm](references/tvmscript-rocm.md) |
+| How do I write a kernel in TIRx-lite on ROCm (entry, explicit memory instructions, LdsRing)? | [TIRx-lite on ROCm](references/txl-rocm.md) |
+| How do I write the same in raw TVMScript (`@T.function`, launch_thread, allocation)? | [TVMScript on ROCm](references/tvmscript-rocm.md) |
 | Which `T.amdgcn` call emits instruction X, and with which operand types? | [T.amdgcn dialect](references/tamdgcn.md) |
 | MFMA lane layouts, LDS size and banks, waitcnt counters, AGPRs, buffer resources | [gfx950 facts](references/gfx950.md) |
 | Will LLVM keep my waits / schedule / register class? Why did AGPR copies appear? | [LLVM AMDGPU backend](references/llvm-amdgpu.md) |

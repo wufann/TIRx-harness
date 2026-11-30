@@ -51,10 +51,17 @@ llvm_ir = f.mod.imports[0].inspect_source("hip")  # LLVM IR (amdgcn)
 
 ## Types
 
-- bf16 (and fp8 / fp4) data are **integer bit patterns** in TIR on ROCm: `int16` for
-  bf16, `int32` / `int64` / `uint8` containers for fp8 / fp4. A `bfloat16` buffer is
-  legalized to f32 (an LDS buffer silently doubles in size and breaks DMA layouts).
-  fp16 has a native type (`float16`, `float16x8` MFMA operands).
+- bf16 and fp4 data are **integer bit patterns** in TIR on ROCm: `int16` for bf16,
+  `int32` / `int64` / `uint8` containers for fp4. A `bfloat16` buffer is legalized to f32
+  (an LDS buffer silently doubles in size and breaks DMA layouts). fp16 has a native type
+  (`float16`, `float16x8` MFMA operands).
+- fp8 `float8_e4m3fn` / `float8_e5m2` buffers keep their type on gfx950 (one byte per
+  element), and casts to / from `float32` use the hardware conversions: scalar
+  `v_cvt_f32_fp8`, vectors `v_cvt_pk_f32_fp8` (two codes per instruction), and
+  `v_cvt_pk_fp8_f32` back (round to nearest even); `_bf8` for e5m2. Example:
+  `v[T.Ramp(0, 1, 8)] = T.Cast("float32x8", T.amdgcn.load(T.address_of(A[i]), "float8_e4m3fnx8"))`.
+  Arithmetic on fp8 values is done in f32. Other fp8 formats are converted with integer
+  bit operations. For MFMA operands keep fp8 bytes packed in `int64` (`T.reinterpret`).
 - Vector access: `buf[T.Ramp(base, 1, 8)]` loads/stores 8 consecutive elements (one
   16-byte `ds_read_b128` / `global_load_dwordx4` when aligned).
 - `T.reinterpret(value, ty="int32x4")` reinterprets bits between same-sized types.

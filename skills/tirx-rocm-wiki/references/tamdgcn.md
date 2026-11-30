@@ -90,6 +90,7 @@ Hardware approximations (about 1 ulp), single instructions issued on the TRANS p
 |---|---|
 | `readfirstlane(v)` | `v_readfirstlane_b32`, value of the first active lane as a uniform `int32` |
 | `cvt_pk_bf16_f32(lo, hi)` | two f32 -> packed bf16x2 (RNE) in an `int32`, `lo` in bits 15:0 |
+| `T.Cast("float32xN", <float8_e4m3fn / e5m2 xN>)` and back | `v_cvt_pk_f32_fp8` / `v_cvt_pk_fp8_f32` (`_bf8` for e5m2); a plain cast, no dialect call (see tvmscript-rocm.md, Types) |
 | `asm(text, constraints, *args, ty="void", side_effects=True)` | LLVM inline asm; `$0..` operands, constraints `v` / `s` / `a` (AGPR), `=` outputs, tied `"0"`, clobbers `~{m0}` |
 
 Inline asm is opaque to LLVM's hazard recognizer and scheduler model: account for MFMA

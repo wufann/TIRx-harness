@@ -59,6 +59,7 @@ PACKAGED = {
     "kda/backward": ("kda_backward", 2, 20, "all"),
     "kda/backward_b1_t8192_h96": ("kda_backward", 2, 20, "max"),
     "mla_dsv4": ("mla_dsv4", 3, 50, "all"),
+    "mla_dsv4_mi355x": ("mla_dsv4", 3, 50, "all"),
     "mla_dsv4_prefill_b2_qsum386_qmax257_h128_d512_swa16384_c16384_topk1152_bf16_hnd_varlen": (
         "mla_dsv4",
         3,

@@ -1,4 +1,9 @@
-"""Standalone benchmark for DeepSeek-V4 sparse MLA decode candidates."""
+"""Standalone benchmark for DeepSeek-V4 sparse MLA decode candidates.
+
+On CUDA the baseline is FlashInfer's trtllm-gen kernel (``baseline.py``); on ROCm it is
+aiter's gfx950 sparse-attention decode (``baseline_rocm.py``). Inputs, oracle and gates
+are shared.
+"""
 
 from __future__ import annotations
 
@@ -18,6 +23,9 @@ from ...benchmark_common import (
 )
 
 TASK_NAME = "mla_dsv4"
+HARNESS_FILES = tuple(
+    f"tasks/{TASK_NAME}/{name}" for name in ("baseline.py", "baseline_rocm.py", "definition.json")
+)
 
 # PR #4573: test_trtllm_gen_sparse_mla_dsv4.py::_assert_close.
 ATOL = 8e-4
@@ -271,7 +279,10 @@ def run_suite(
 ):
     """Run the correctness gate and timing sweep for this task."""
 
-    from . import baseline as baseline_module
+    if torch.version.hip:
+        from . import baseline_rocm as baseline_module
+    else:
+        from . import baseline as baseline_module
 
     baseline_decode = baseline_module.run
     cfg = config or default_config()
@@ -332,7 +343,7 @@ def run_suite(
 
 def main():
     if not torch.cuda.is_available():
-        raise RuntimeError("CUDA is required")
+        raise RuntimeError("a GPU is required")
     run_suite()
 
 

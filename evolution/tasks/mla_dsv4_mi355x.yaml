@@ -1,0 +1,76 @@
+name: mla_dsv4_mi355x
+workload_dir: candidates/mla_dsv4_mi355x
+platform: rocm
+kernel_authoring: TIRx-lite
+sota_baseline:
+  name: aiter_pa_decode_sparse
+bench_timeout_s: 600
+banned_paths: []
+spec: |
+  Implement DeepSeek-V4 sparse MLA on AMD Instinct MI355X (gfx950, CDNA4) and
+  beat aiter's pa_decode_sparse, the gfx950 Gluon sparse-attention decode
+  kernel SGLang uses for DeepSeek-V4 on MI355X. The contract, inputs, oracle
+  and 94 rows are those of the B200 mla_dsv4 task.
+
+  A single 512-dimensional latent is both key and value. Inputs, in order:
+    query [Q,H,512] for packed varlen queries, or [B,L,H,512] for dense queries;
+    swa_kv_cache [Ps,1,256,512] in HND or [Ps,256,1,512] in NHD;
+    compressed_kv_cache [Pc,1,C,512] in HND or [Pc,C,1,512] in NHD,
+      with C in {64,2}, or None when compressed tokens are absent;
+    sparse_indices int32[Q,K], sparse_topk_lens int32[Q],
+    seq_lens int32[B], cum_seq_lens_q int32[B+1], max_q_len int32 scalar,
+    sinks fp32[H], bmm1_scale fp32 scalar, bmm2_scale fp32 scalar,
+    kv_layout string ('HND' or 'NHD').
+  Query and latent pools share bf16 or fp8_e4m3fn dtype; fp8 values use no
+  additional tensor scale. Q is the total number of query tokens, B*L in
+  dense mode, where cum_seq_lens_q and max_q_len are both None. Output is
+  bf16 in query's shape, including the four-dimensional dense case.
+
+  Columns 0..127 of sparse_indices address flattened SWA token rows;
+  columns 128..K-1 address flattened compressed rows. A slot participates
+  only if its index is nonnegative and its column is below
+  sparse_topk_lens[t], which includes the 128 SWA slots. A flattened index
+  maps to page=index//page_size and offset=index%page_size. The index table
+  already encodes each request's SWA window; -1 is padding.
+  For each token/head, score_j=bmm1_scale*dot(query,latent_j). Normalize
+  exp(score_j) by sum_j exp(score_j)+exp(sinks[h]); the sink contributes no
+  value. Return bmm2_scale times the probability-weighted latent sum,
+  cast to bf16. No active slots means zeros. Official scales are
+  bmm1_scale=512**-0.55 and bmm2_scale=1.
+
+  The pinned task contains 94 rows: 84 decode rows covering H in
+  {8,16,32,64,128}, SWA-only and two compressed-pool modes, both dtypes
+  and layouts; two guard rows including dense queries; and eight varlen
+  prefill-style rows. Follow the combinations in workload.jsonl.
+  Query, KV noise and sink random amplitudes are 0.05. SWA/compressed KV
+  values add offsets -0.20/+0.25 and are clamped to [-1,1] before the
+  row's dtype/layout conversion. Each row keeps its published seed.
+
+  Version contract: solution.py exports setup(data, Q, K) -> callable. data
+  contains all twelve inputs and preallocated output. setup may compile,
+  allocate scratch, and execute one warmup call. Every timed invocation
+  must consume current indices, lengths, pools and sinks, perform any
+  data-dependent preparation, and overwrite output. The adapter returns
+  (data['output'],). Do not call aiter, PyTorch tensor operators, Triton,
+  Gluon, Composable Kernel, HIP C++, or an existing solution kernel for
+  production computation.
+
+  Baseline: the baseline's input conversion runs outside its timing (the
+  candidate gets no such allowance): bf16 pools are viewed as
+  [pages, page, 512]; fp8 pools are repacked into aiter's 584-byte per-token
+  layout (448 e4m3 + the last 64 dims as bf16, unit UE8M0 scales) with Q cast
+  to bf16; columns 128.. with entries at or past sparse_topk_lens are set to
+  -1 and passed as aiter's second (compressed) cache lists. Only the
+  attention call is timed, launched eagerly (on ROCm a HIP graph replay of
+  it is slower).
+
+  Correctness uses the independent fp32 sparse-attention oracle's bf16
+  output. Both outputs are cast to fp32 for PyTorch's additive
+  atol+rtol*abs(reference) comparison on every element: bf16 inputs use
+  atol=8e-4, rtol=2e-2; fp8 inputs use atol=rtol=0.1.
+  Normalized RMS error must also be below 0.2, unless the maximum
+  absolute error is at most 1e-6.
+  Repeated checks and output poisoning
+  remain enabled. The adapter scores all 94 official rows. Scoring is
+  baseline GPU time / candidate GPU time, higher is better; each timed call
+  is preceded by a write over a 512 MB buffer, so caches are cold.

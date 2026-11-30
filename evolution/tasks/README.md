@@ -3,8 +3,9 @@
 Tasks with `platform: rocm` run on AMD Instinct MI355X (gfx950) with
 `kernel_authoring: TIRx-lite` (its ROCm entry and the `txl.amdgcn` dialect; the
 `TIRx-amdgcn` mode, raw TVMScript with `T.amdgcn`, remains available) and the
-`rocm_flow` toolset: `fp16_gemm_floor_mi355x` (hipBLASLt baseline) and
-`mxfp4_gemm_qwen38_shared_gate_up_m8192` (aiter `gemm_a4w4` baseline). Prepare them
+`rocm_flow` toolset: `fp16_gemm_floor_mi355x` (hipBLASLt baseline),
+`mxfp4_gemm_qwen38_shared_gate_up_m8192` (aiter `gemm_a4w4` baseline) and
+`mla_dsv4_mi355x` (the `mla_dsv4` contract against aiter's gfx950 `pa_decode_sparse`). Prepare them
 inside the ROCm dev container with `python -m evolution.cli init --task <name>` from a
 checkout whose sibling `TIRx-kernels` checkout provides `tirx_kernels/rocm`; the run
 venv reuses the container's torch / aiter and tvm-tirx build instead of the CUDA uv

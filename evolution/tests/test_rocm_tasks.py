@@ -59,6 +59,7 @@ def test_amdgcn_authoring_still_renders(tmp_path):
     toolset = load_toolset(toolset_path(REPO_ROOT, "rocm_flow"))
     prompt = cli._prompt(task=task, toolset=toolset, worktree=tmp_path)
     assert "@T.function" in prompt and "txl.rocm" not in prompt
+    assert "Workgroups must not wait for each other" in prompt
 
 
 @pytest.mark.parametrize("name", ROCM_TASKS)
@@ -72,6 +73,7 @@ def test_rocm_prompt(name, tmp_path):
     assert "nvidia-smi" not in prompt
     assert "txl.rocm.LaunchConfig" in prompt and "@txl.kernel" in prompt
     assert "tirx-rocm-wiki" in prompt and "tirx-rocm-profile-kernel" in prompt
+    assert "Workgroups must not wait for each other" in prompt
     assert "{{" not in prompt
 
 

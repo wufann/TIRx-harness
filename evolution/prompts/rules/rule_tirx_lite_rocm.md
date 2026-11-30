@@ -12,6 +12,15 @@
   `_bf8`, and a cast to fp8 to `v_cvt_pk_fp8_f32` (round to nearest even); pack bf16
   with `txl.amdgcn.cvt_pk_bf16_f32`. LLVM does not see hazards inside
   `txl.amdgcn.asm`: an asm result consumed by an MFMA can silently read a stale value.
+- Workgroups must not wait for each other. No workgroup may spin or block on progress
+  made by another workgroup (counters polled in a loop, grid-wide barriers), and
+  correctness must not depend on which XCD or CU a workgroup runs on, on co-residency,
+  or on dispatch order. Mapping work to XCDs for cache locality is fine as a performance
+  choice. Merge split results with a separate kernel, or let the last-arriving workgroup
+  merge without waiting (an atomic ticket with device-scope release / acquire). Scratch
+  state may carry over between calls only if every call leaves it ready for the next
+  (e.g. the last arriver resets its counter); a call must not depend on a host-side
+  call count.
 - Do not call hipBLASLt / rocBLAS, aiter, Composable Kernel, Triton, FlyDSL,
   torch.matmul or other PyTorch tensor operators, HIP C++ or another runtime for
   production computation, and do not load prebuilt code objects.

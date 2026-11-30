@@ -18,6 +18,12 @@ if [ -f "$env_file" ]; then
   eval "$(grep -E '^[[:space:]]*export[[:space:]]+(AMD_LLM_GATEWAY_KEY|ANTHROPIC_[A-Z_]+|CLAUDE_CODE_[A-Z_]+)(=|[[:space:]]*$)' "$env_file")"
 fi
 [ -n "$CLAUDE_CODE_TMPDIR" ] && mkdir -p "$CLAUDE_CODE_TMPDIR"
+# A root container may have created ~/.triton; Triton (aiter's Gluon baselines) then cannot
+# write its cache and the baseline fails under the official benchmark command.
+if [ -z "$TRITON_CACHE_DIR" ] && [ -e "$HOME/.triton" ] && [ ! -w "$HOME/.triton" ]; then
+  export TRITON_CACHE_DIR="${CLAUDE_CODE_TMPDIR:-/tmp}/triton-cache-$(id -u)"
+  echo "warning: $HOME/.triton is not writable; using TRITON_CACHE_DIR=$TRITON_CACHE_DIR" >&2
+fi
 # Optimization runs use the strongest model by default (the host ~/.bashrc may pin an
 # older one for interactive work); TIRX_CLAUDE_MODEL overrides it.
 model=${TIRX_CLAUDE_MODEL:-claude-opus-5.5}

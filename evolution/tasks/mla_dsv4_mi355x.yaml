@@ -5,7 +5,11 @@ kernel_authoring: TIRx-lite
 sota_baseline:
   name: aiter_pa_decode_sparse
 bench_timeout_s: 600
-banned_paths: []
+# The TIRx-kernels package ships a CUDA (sm_100) implementation of this same contract.
+banned_paths:
+  - tirx-kernels/tirx_kernels/mla/**
+  - tirx-kernels/tirx_kernels/bench_suite/config/mla/**
+  - tirx-kernels/tests/test_mla_numerics.py
 spec: |
   Implement DeepSeek-V4 sparse MLA on AMD Instinct MI355X (gfx950, CDNA4) and
   beat aiter's pa_decode_sparse, the gfx950 Gluon sparse-attention decode

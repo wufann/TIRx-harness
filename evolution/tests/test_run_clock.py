@@ -73,7 +73,37 @@ def test_claude_settings_register_the_clock(tmp_path):
     claude._write_claude_settings(tmp_path, include_banned_paths_hook=False)
     claude._write_claude_settings(tmp_path, include_banned_paths_hook=False)  # idempotent
     hooks = json.loads((tmp_path / claude.CLAUDE_SETTINGS).read_text())["hooks"]
-    command = f"{claude.CLAUDE_HOOKS_DIR.as_posix()}/{RUN_CLOCK_HOOK_NAME}"
+    command = claude._hook_command(RUN_CLOCK_HOOK_NAME)
     for event, matcher in (("PostToolUse", "Bash"), ("Stop", "")):
         entries = [e for e in hooks[event] if e["hooks"][0]["command"] == command]
         assert len(entries) == 1 and entries[0]["matcher"] == matcher
+
+
+def test_hook_commands_survive_cd_and_upgrade_old_runs(tmp_path):
+    """Relative hook paths failed (silently) once the agent cd'd into a subdirectory."""
+    settings = tmp_path / claude.CLAUDE_SETTINGS
+    settings.parent.mkdir(parents=True)
+    old = {"type": "command", "command": ".claude/hooks/process-guard.py"}
+    settings.write_text(
+        json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [old]}]}})
+    )
+    claude._write_claude_settings(tmp_path, include_banned_paths_hook=True)
+    hooks = json.loads(settings.read_text())["hooks"]
+    commands = [h["command"] for event in hooks.values() for e in event for h in e["hooks"]]
+    assert all(c.startswith('"$CLAUDE_PROJECT_DIR"/.claude/hooks/') for c in commands)
+    assert sum(c.endswith("process-guard.py") for c in commands) == 1
+
+    hook = _hook(tmp_path / "x")
+    sub = hook.parents[2] / "candidates" / "deep"
+    sub.mkdir(parents=True)
+    out = subprocess.run(
+        claude._hook_command(RUN_CLOCK_HOOK_NAME),
+        shell=True,
+        cwd=sub,
+        env={"CLAUDE_PROJECT_DIR": str(hook.parents[2]), "PATH": "/usr/bin:/bin"},
+        input=json.dumps(_bash(BENCH)),
+        capture_output=True,
+        text=True,
+    )
+    assert out.returncode == 0, out.stderr
+    assert "[harness clock]" in out.stdout

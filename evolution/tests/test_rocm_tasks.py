@@ -211,3 +211,9 @@ def test_mla_dsv4_rocm_index_lists():
         query, swa, None, indices[:, :128], lens, None, None, None, sinks, 0.5, 1.0, "HND"
     )
     assert "extra_cache" not in swa_only
+
+
+def test_mla_dsv4_rocm_bans_the_cuda_implementation():
+    """The TIRx-kernels package ships a CUDA implementation of the same contract."""
+    task = load_task(task_path(REPO_ROOT, "mla_dsv4_mi355x"))
+    assert "tirx-kernels/tirx_kernels/mla/**" in task.banned_paths

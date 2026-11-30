@@ -1,0 +1,4 @@
+gfx,cu_num,M,N,K,kernelId,splitK,us,kernelName,tflops,bw,errRatio
+gfx950,256,4096,1280,2560,38,0,15.8143,_ZN5aiter41f4gemm_bf16_per1x32Fp4_BpreShuffle_96x256E,1697.42,1098.19,0.0
+gfx950,256,8192,1280,2560,100114,0,22.2033,flydsl_mxpsh_96x256x256_F4_F4_B16_w0_x0_sk1,2417.98,1490.57,0.0
+gfx950,256,16384,1280,2560,100173,0,41.9666,flydsl_mxpsh_128x256x256_F4_F4_B16_w2_x4_sk1,2558.56,1538.2,0.0

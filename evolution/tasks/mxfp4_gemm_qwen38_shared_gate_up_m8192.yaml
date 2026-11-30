@@ -8,7 +8,8 @@ bench_timeout_s: 600
 spec: |
   Implement the MXFP4 GEMM of the Qwen3.8-Flash-Next shared expert's fused
   gate_up projection at prefill on AMD Instinct MI355X (gfx950, CDNA4) and beat
-  aiter's tuned gemm_a4w4. Workload: qwen38-shared-gate-up-m8192 only:
+  aiter's gemm_a4w4 running the kernel aiter's own tuner selected for this shape
+  (ck / asm / triton / FlyDSL, split-K included). Workload: qwen38-shared-gate-up-m8192 only:
   M=8192 tokens, N=1280 (gate + up), K=2560 (hidden size).
 
   Format (OCP MX): A [M, K/2] and B [N, K/2] are uint8 tensors holding two FP4

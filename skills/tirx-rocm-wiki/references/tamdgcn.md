@@ -48,6 +48,42 @@ vectors produce `global_load_dwordx4`, `ds_read_b128`, `ds_write_b128` etc.
 
 `SG` masks: `ALU VALU SALU MFMA VMEM VMEM_READ VMEM_WRITE DS DS_READ DS_WRITE TRANS`.
 
+## Cross-lane
+
+32-bit values (int32 / uint32 / float32; same-width types are bitcast).
+
+| Call | Instruction | Effect |
+|---|---|---|
+| `ds_bpermute(addr, v)` | `ds_bpermute_b32` | pull: lane i gets `v` of lane `addr_i / 4` (mod 64); LDS crossbar, no LDS memory, lgkmcnt |
+| `ds_permute(addr, v)` | `ds_permute_b32` | push: lane i sends `v` to lane `addr_i / 4` |
+| `ds_swizzle(v, pattern)` | `ds_swizzle_b32` | immediate pattern; `swizzle_bitmask(and, or, xor)` builds the 32-lane mode (`xor_mask=1`: swap neighbours, `0x10`: swap halves) |
+| `update_dpp(old, src, ctrl, row_mask=0xF, bank_mask=0xF, bound_ctrl=False)` | `v_mov_b32_dpp` | lane-shuffle as a VALU source modifier, no LDS; `ctrl` from `DPP` |
+| `permlane16_swap(a, b)` | `v_permlane16_swap_b32` (gfx950) | odd 16-lane rows of `a` <-> even rows of `b`; returns new `(a, b)` as a 2-vector |
+| `permlane32_swap(a, b)` | `v_permlane32_swap_b32` (gfx950) | lanes 32..63 of `a` <-> lanes 0..31 of `b`; returns new `(a, b)` |
+| `readlane(v, lane)` / `writelane(v, lane, old)` | `v_readlane_b32` / `v_writelane_b32` | one lane to a uniform value / a uniform value into one lane |
+
+`DPP` controls (a row is 16 lanes): `quad_perm(a, b, c, d)`, `row_shl(k)`, `row_shr(k)`,
+`row_ror(k)` (k = 1..15), `ROW_MIRROR`, `ROW_HALF_MIRROR`, `ROW_BCAST15` (row_mask 0xA),
+`ROW_BCAST31` (row_mask 0xC), `WAVE_SHL1`, `WAVE_ROL1`, `WAVE_SHR1`, `WAVE_ROR1`. Out-of-range
+source lanes give 0 with `bound_ctrl`, else keep `old`.
+
+A 16x16 MFMA output row lives in one DPP row (lane l%16 = column), so a row reduction is four
+steps: `m = max(m, update_dpp(m, m, DPP.row_ror(k)))` for k = 8, 4, 2, 1 leaves the row max in
+every lane. Across the four rows (lane l//16) use `permlane16_swap` / `permlane32_swap`,
+`ROW_BCAST*` or `ds_swizzle`.
+
+## Transcendental unit
+
+| Call | Instruction |
+|---|---|
+| `exp2(x)` | `v_exp_f32` (2^x; for e^x scale by log2 e) |
+| `log2(x)` | `v_log_f32` |
+| `rcp(x)` | `v_rcp_f32` |
+| `rsq(x)` | `v_rsq_f32` |
+
+Hardware approximations (about 1 ulp), single instructions issued on the TRANS pipe
+(`SG.TRANS` in scheduling groups).
+
 ## Lanes, conversion, escape hatch
 
 | Call | Effect |

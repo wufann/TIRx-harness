@@ -9,7 +9,8 @@ Source restrictions use two layers:
    ``WebFetch file://`` URLs, including banned paths outside the worktree.
 
 ``_write_process_guard_hook`` separately stops fuzzy
-``pkill``-style commands from killing other users' runs. Runtime-specific
+``pkill``-style commands from killing other users' runs, and
+``_write_run_clock_hook`` tells the agent how much wall-clock time has passed. Runtime-specific
 registration lives in :mod:`evolution.preparation.claude` and
 :mod:`evolution.preparation.codex`.
 """
@@ -28,6 +29,9 @@ from pathlib import Path
 CANONICAL_KERNELS_SOURCE_DIR = Path("tirx-kernels")
 BANNED_PATHS_HOOK_NAME = "banned-paths.py"
 PROCESS_GUARD_HOOK_NAME = "process-guard.py"
+RUN_CLOCK_HOOK_NAME = "run-clock.py"
+# <run_dir>/agent_clock.json: when the agent's first tool call ran. Delete it to restart the clock.
+RUN_CLOCK_FILE_NAME = "agent_clock.json"
 
 
 def _remove_path(path: Path) -> None:
@@ -515,6 +519,93 @@ if __name__ == "__main__":
     sys.exit(main())
 """
     hook_path = hooks_dir / PROCESS_GUARD_HOOK_NAME
+    hook_path.write_text(script)
+    st = hook_path.stat()
+    hook_path.chmod(st.st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)
+
+
+def _write_run_clock_hook(hooks_dir: Path) -> None:
+    """Write an executable hook that reports the run's elapsed wall-clock time.
+
+    Agents have no clock: one ended a 26-minute session "near the 3-hour budget".
+    The hook answers PostToolUse (a note after benchmark commands, and at least every
+    15 minutes) and Stop (one time check when the agent stops after benchmark work).
+    """
+    script = """#!/usr/bin/env python3
+\"\"\"PostToolUse / Stop hook: report the run's elapsed wall-clock time.
+
+The clock starts at the agent's first tool call and is kept in
+<run_dir>/__CLOCK_FILE__ (delete the file to restart it). After a benchmark
+command, and at least every 15 minutes, the elapsed time is added to the agent's
+context. When the agent stops after running benchmarks, it is shown the elapsed
+time once and asked to check its time budget; stopping again goes through.
+\"\"\"
+import json
+import sys
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+
+# <run_dir>/worktree/.claude/hooks/<this file>
+CLOCK = Path(__file__).resolve().parents[3] / "__CLOCK_FILE__"
+NOTE_INTERVAL_S = 15 * 60
+BENCHMARK_MARK = "evolution/benchmark/adapter.py"
+
+
+def _elapsed(seconds):
+    hours, minutes = divmod(int(seconds) // 60, 60)
+    return f"{hours}h{minutes:02d}m"
+
+
+def main():
+    try:
+        payload = json.loads(sys.stdin.read() or "{}")
+    except Exception:
+        return 0
+    now = time.time()
+    try:
+        state = json.loads(CLOCK.read_text())
+    except Exception:
+        state = {"start": now, "last_note": 0.0, "benchmarks_since_stop": 0}
+    started = datetime.fromtimestamp(state["start"], timezone.utc).strftime("%Y-%m-%d %H:%M UTC")
+    note = (
+        f"[harness clock] run started {started}; elapsed wall-clock time "
+        f"{_elapsed(now - state['start'])}."
+    )
+    out = None
+    if payload.get("hook_event_name") == "Stop":
+        if state.get("benchmarks_since_stop", 0) and not payload.get("stop_hook_active"):
+            state["benchmarks_since_stop"] = 0
+            out = {
+                "decision": "block",
+                "reason": note
+                + " If you are stopping because of a time budget, compare the budget with this"
+                " elapsed time and continue while budget remains and the goal is unmet."
+                " Otherwise stop again.",
+            }
+    else:
+        command = str((payload.get("tool_input") or {}).get("command") or "")
+        benchmark = BENCHMARK_MARK in command or "adapter.py" in command.split()
+        if benchmark:
+            state["benchmarks_since_stop"] = state.get("benchmarks_since_stop", 0) + 1
+        if benchmark or now - state.get("last_note", 0.0) >= NOTE_INTERVAL_S:
+            state["last_note"] = now
+            out = {
+                "hookSpecificOutput": {"hookEventName": "PostToolUse", "additionalContext": note}
+            }
+    try:
+        CLOCK.write_text(json.dumps(state))
+    except OSError:
+        pass
+    if out is not None:
+        print(json.dumps(out))
+    return 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
+""".replace("__CLOCK_FILE__", RUN_CLOCK_FILE_NAME)
+    hook_path = hooks_dir / RUN_CLOCK_HOOK_NAME
     hook_path.write_text(script)
     st = hook_path.stat()
     hook_path.chmod(st.st_mode | stat.S_IEXEC | stat.S_IXGRP | stat.S_IXOTH)

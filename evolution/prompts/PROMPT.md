@@ -23,6 +23,9 @@ YAML:
   optimization mechanisms are materially different. Keep the fastest known
   candidate, but also keep distinct routes that prevent the search from
   collapsing onto one local optimum.
+- You have no internal clock. Judge elapsed time only from the wall clock:
+  `date -u`, and the `[harness clock]` notes added after benchmark runs. Do not
+  stop or report a time budget as used up without checking it.
 
 ## 3. Search space
 

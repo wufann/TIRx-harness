@@ -9,10 +9,12 @@ from .declare import Toolset
 from .guards import (
     BANNED_PATHS_HOOK_NAME,
     PROCESS_GUARD_HOOK_NAME,
+    RUN_CLOCK_HOOK_NAME,
     _remove_path,
     _sanitize_banned_paths,
     _write_banned_paths_hook,
     _write_process_guard_hook,
+    _write_run_clock_hook,
 )
 
 CLAUDE_SKILLS_DIR = Path(".claude") / "skills"
@@ -49,6 +51,7 @@ def install_toolset(
             allowed_prefixes=[str(worktree.resolve()), *extra_allowed],
         )
     _write_process_guard_hook(hooks_dir)
+    _write_run_clock_hook(hooks_dir)
     _write_claude_settings(worktree, include_banned_paths_hook=include_banned_paths)
 
 
@@ -72,6 +75,10 @@ def _write_claude_settings(worktree: Path, *, include_banned_paths_hook: bool) -
         matcher="Bash",
         command=f"{CLAUDE_HOOKS_DIR.as_posix()}/{PROCESS_GUARD_HOOK_NAME}",
     )
+    clock = f"{CLAUDE_HOOKS_DIR.as_posix()}/{RUN_CLOCK_HOOK_NAME}"
+    hooks = settings["hooks"]
+    _append_hook(hooks.setdefault("PostToolUse", []), matcher="Bash", command=clock)
+    _append_hook(hooks.setdefault("Stop", []), matcher="", command=clock)
     settings_path.write_text(json.dumps(settings, indent=2) + "\n")
 
 

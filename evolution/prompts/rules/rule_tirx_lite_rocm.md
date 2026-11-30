@@ -6,6 +6,12 @@
   single instructions the dialect lacks; do not write a kernel's main loop or whole
   body as one inline-asm block. `txl.rocm.LdsRing` and `txl.rocm.interleave` are the
   pipeline helpers; `txl.smem_pool` and `txl.specialize` are CUDA-only.
+- Convert numbers with plain casts, not inline asm: `txl.cast(v, "float32x8")` on a
+  `float8_e4m3fn` / `float8_e5m2` vector (loaded as such, or
+  `txl.reinterpret(word, ty="float8_e4m3fnx4")`) lowers to `v_cvt_pk_f32_fp8` /
+  `_bf8`, and a cast to fp8 to `v_cvt_pk_fp8_f32` (round to nearest even); pack bf16
+  with `txl.amdgcn.cvt_pk_bf16_f32`. LLVM does not see hazards inside
+  `txl.amdgcn.asm`: an asm result consumed by an MFMA can silently read a stale value.
 - Do not call hipBLASLt / rocBLAS, aiter, Composable Kernel, Triton, FlyDSL,
   torch.matmul or other PyTorch tensor operators, HIP C++ or another runtime for
   production computation, and do not load prebuilt code objects.

@@ -62,6 +62,10 @@ For every LDS buffer, check in the generated ISA (`inspect_source("asm")`):
   `HIP_LAUNCH_BLOCKING=1` to pin the faulting launch, and `AMD_LOG_LEVEL=3` for runtime
   logs. Check index math at tile edges and the `num_records` of buffer resources
   (out-of-range buffer loads return 0 instead of faulting — a silent wrong result).
+- GPU core dumps are disabled in the dev environment (`HSA_DISABLE_COREDUMP_ON_EXCEPTION=1`):
+  a fault prints its report but writes no `gpucore.<pid>.gpu` (0.2-1.5 GB each). For a
+  post-mortem, rerun the one failing command with `HSA_DISABLE_COREDUMP_ON_EXCEPTION=0` in a
+  scratch directory and delete the core file afterwards.
 - `rocgdb` (on PATH in the sglang ROCm images) can attach to a hung process
   (`rocgdb -p <pid>`, then `info agents`, `info dispatches`, `info threads` and `bt`
   on a wave) to show which instruction each wave is stuck at.

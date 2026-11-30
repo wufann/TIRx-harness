@@ -10,6 +10,9 @@ if [ -z "$HOST_HOME" ] || [ ! -x "$HOST_HOME/.local/bin/claude" ]; then
   exit 3
 fi
 export HOME=$HOST_HOME
+# agent runs must not leave GPU core dumps (0.2-1.5 GB each) in their worktrees
+export HSA_DISABLE_COREDUMP_ON_EXCEPTION=${HSA_DISABLE_COREDUMP_ON_EXCEPTION:-1}
+ulimit -c 0
 env_file=${CLAUDE_ENV_FILE:-$HOST_HOME/.bashrc}
 if [ -f "$env_file" ]; then
   eval "$(grep -E '^[[:space:]]*export[[:space:]]+(AMD_LLM_GATEWAY_KEY|ANTHROPIC_[A-Z_]+|CLAUDE_CODE_[A-Z_]+)(=|[[:space:]]*$)' "$env_file")"

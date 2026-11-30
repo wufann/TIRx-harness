@@ -7,6 +7,8 @@ export PIP_CACHE_DIR=$CW/.cache/pip
 export UV_CACHE_DIR=$CW/.cache/uv
 export ROCM_PATH=/opt/rocm
 export LLVM_CONFIG=/opt/rocm/llvm/bin/llvm-config
+# no GPU core dumps on memory faults (see dev_up.sh); containers created before that setting
+export HSA_DISABLE_COREDUMP_ON_EXCEPTION=${HSA_DISABLE_COREDUMP_ON_EXCEPTION:-1}
 if [ "$1" != --no-venv ] && [ -f "$CW/venv/bin/activate" ]; then
   source "$CW/venv/bin/activate"
 fi

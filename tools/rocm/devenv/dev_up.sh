@@ -18,6 +18,9 @@ log "image ok: $(docker image inspect "$IMAGE" --format '{{.Id}}' | cut -c1-19)"
 
 # 2. Container: reuse if running, restart if stopped, else create (DEV_RECREATE=1: remove
 #    and create again, e.g. after changing the mounts below).
+# GPU memory faults would otherwise write a gpucore.<pid>.gpu of 0.2-1.5 GB into the working
+# directory (and CPU crashes a core file); the fault report on stderr is unaffected. Set
+# HSA_DISABLE_COREDUMP_ON_EXCEPTION=0 for one command to get a GPU core for rocgdb.
 # The host home is mounted (same path) when it holds a Claude Code installation, so
 # claude.sh can run the account's own installation and login inside the container.
 HOST_HOME=${HOST_HOME:-$HOME}
@@ -46,6 +49,7 @@ else
     --cap-add SYS_PTRACE --security-opt seccomp=unconfined \
     -u "$(id -u):$(id -g)" \
     -e HOME="$CW/.home" -e USER="$(id -un)" \
+    -e HSA_DISABLE_COREDUMP_ON_EXCEPTION=1 --ulimit core=0 \
     "${home_mount[@]}" -v "$CW:$CW" -w "$CW" \
     --entrypoint sleep "$IMAGE" infinity >/dev/null
 fi

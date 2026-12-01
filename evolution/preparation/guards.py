@@ -239,6 +239,38 @@ def _rel_under_allowed(path: str) -> str | None:
     return None
 
 
+def _lexical_rel_under_allowed(path: str) -> str | None:
+    \"\"\"Like _rel_under_allowed, but by the path's name: absolute and normalized
+    without following symlinks. A worktree path whose symlink leads out of the
+    worktree (the run venv's interpreter -> /usr/bin/python3) is named inside it.
+    \"\"\"
+    if not path:
+        return None
+    p = os.path.expanduser(os.path.expandvars(path))
+    if WORKTREE_ROOT and not os.path.isabs(p):
+        p = os.path.join(WORKTREE_ROOT, p)
+    ap = os.path.normpath(p).rstrip("/")
+    for prefix in ALLOWED_PREFIXES:
+        prefix_abs = os.path.normpath(prefix).rstrip("/")
+        if ap == prefix_abs:
+            return ""
+        if ap.startswith(prefix_abs + "/"):
+            return ap[len(prefix_abs) + 1:]
+    return None
+
+
+def _target_banned(path: str) -> str | None:
+    \"\"\"The banned absolute prefix `path` resolves into (following symlinks), if any.\"\"\"
+    ap = _abs(path).rstrip("/")
+    for p in BANNED_PREFIXES:
+        if "/" not in p:
+            continue
+        sep_p = "/" + p.lstrip("/")
+        if ap == p or ap.startswith(p + "/") or sep_p in ap + "/":
+            return p
+    return None
+
+
 def _matches_glob_set(target: str, globs: list[str]) -> bool:
     \"\"\"True if `target` (a worktree-relative path string) matches any glob.
 
@@ -281,6 +313,11 @@ def path_matches_any(path: str, globs: list[str]) -> bool:
     if rel is not None:
         # In-worktree: banned-glob check on the relative form.
         return _matches_glob_set(rel, globs)
+    lex = _lexical_rel_under_allowed(path)
+    if lex is not None:
+        # Named inside the worktree, resolving outside it: the name meets the
+        # worktree bans, the symlink target the absolute ones.
+        return _matches_glob_set(lex, globs) or _target_banned(path) is not None
     # Outside any allowed prefix: original fallback matching.
     ap = _abs(path).rstrip("/")
     norm_rel = path[2:] if path.startswith("./") else path
@@ -328,6 +365,14 @@ def _any_banned_ref_not_allowed(cmd: str) -> str | None:
         candidates_raw = [tok] + _glob_expansions(tok)
         for cand_raw in candidates_raw:
             rel = _rel_under_allowed(cand_raw)
+            if rel is None and _lexical_rel_under_allowed(cand_raw) is not None:
+                # Named inside the worktree, resolving outside it (the run venv's
+                # interpreter): the name meets the worktree bans here, the symlink
+                # target the absolute ones.
+                target = _target_banned(cand_raw)
+                if target is not None:
+                    return target
+                rel = _lexical_rel_under_allowed(cand_raw)
             candidate = rel if rel is not None else cand_raw
             ap = _abs(cand_raw).rstrip("/")
             for p in BANNED_PREFIXES:

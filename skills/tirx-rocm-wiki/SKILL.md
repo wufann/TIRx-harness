@@ -27,6 +27,7 @@ Keep this skill for knowledge and source lookup.
 | How do I write a kernel in TIRx-lite on ROCm (entry, explicit memory instructions, LdsRing)? | [TIRx-lite on ROCm](references/txl-rocm.md) |
 | How do I write the same in raw TVMScript (`@T.function`, launch_thread, allocation)? | [TVMScript on ROCm](references/tvmscript-rocm.md) |
 | Which `T.amdgcn` call emits instruction X, and with which operand types? | [T.amdgcn dialect](references/tamdgcn.md) |
+| Is instruction X / MFMA form Y available, and how is it verified? | [T.amdgcn coverage](references/tamdgcn-coverage.md) (generated) |
 | MFMA lane layouts, LDS size and banks, waitcnt counters, AGPRs, buffer resources | [gfx950 facts](references/gfx950.md) |
 | Will LLVM keep my waits / schedule / register class? Why did AGPR copies appear? | [LLVM AMDGPU backend](references/llvm-amdgpu.md) |
 | How do production gfx950 GEMMs schedule their main loop? | [Kernel patterns](references/patterns.md) |

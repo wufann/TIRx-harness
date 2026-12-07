@@ -74,10 +74,44 @@ file or code object. It reports:
 - `spin`: a loop that exits on a value loaded from global memory inside the loop: waiting
   for another workgroup. `error` with an atomic or `s_sleep` in the loop, else `review`.
 
-It cannot see LDS races between waves (addresses are unknown statically): use the
-checklist above for those.
+It cannot see LDS races between waves (addresses are unknown statically): the simulator
+below does.
 
-## 4. Numerics checklist
+## 4. LDS races: simulate with rocmsim
+
+`tools/rocm/rocmsim` runs the kernel's lowered TIR on the CPU for a few workgroups (64
+lanes per wave, EXEC masks, the waves of a workgroup interleaved at barriers) and checks
+every LDS access against the other waves:
+
+```python
+import sys; sys.path.insert(0, "tools/rocm")
+import rocmsim
+with rocmsim.capture():
+    f = kernel.compile()                      # or tvm_tirx.compile(func, target=...)
+res = rocmsim.racecheck(f, *args)             # host copies; numpy / torch / tvm tensors
+print(res.format())                           # findings with source lines
+print(rocmsim.parity(f, *gpu_args).format())  # simulate, run on the GPU, compare outputs
+```
+
+- `race` (error): a wave reads LDS another wave wrote, or overwrites LDS another wave read,
+  with no barrier in between; or reads LDS whose DMA (`buffer_load ... lds`) the issuing
+  wave had not waited for (`s_waitcnt vmcnt`) before the barrier.
+- `oob` (error): access outside a global buffer, LDS allocation or register array (buffer
+  loads past `num_records` read 0 as on the GPU and are not reported).
+- `uninit` (review): LDS read before anything wrote it. `spin` (error): a loop still
+  running after `spin_limit` iterations (waiting for another workgroup). `barrier`
+  (review): waves ran different numbers of barriers.
+- `workgroups=[(bx, by, bz), ...]` picks the blocks (default: all if at most 3, else the
+  first two and the last); a few seconds per GEMM tile.
+- `drop=[id]` leaves out barrier / waitcnt number `id` (`res.sync_points` lists them with
+  source lines): a sync point whose removal reports nothing is not protecting anything.
+- `INCOMPLETE: <op>` means an operation without simulator semantics (e.g. an unusual
+  inline asm instruction); nothing after it ran.
+- Values are bit-exact except float MFMA sums (the hardware's internal rounding is not
+  modelled: fp32 outputs can differ in the last bits, bf16 / fp16 outputs rarely),
+  transcendentals (`exp2`, `rcp`, ...) and FMA contraction.
+
+## 5. Numerics checklist
 
 - bf16 data are int16 bit patterns; fp16 uses `float16`. A buffer declared `bfloat16`
   is legalized to f32 and breaks byte-level layouts.
@@ -88,7 +122,7 @@ checklist above for those.
 - `cvt_pk_bf16_f32` rounds to nearest even; torch's `.to(torch.bfloat16)` does too.
 - Swizzled LDS: the reader must apply the same `chunk ^ f(row)` as the writer.
 
-## 5. Hangs and faults
+## 6. Hangs and faults
 
 - Hang: usually a barrier not reached by every wave (barrier inside a wave-divergent
   branch, different trip counts per wave) or a wait that can never be satisfied. Kill
@@ -106,7 +140,7 @@ checklist above for those.
   (`rocgdb -p <pid>`, then `info agents`, `info dispatches`, `info threads` and `bt`
   on a wave) to show which instruction each wave is stuck at.
 
-## 6. Validate
+## 7. Validate
 
 After a fix: the standalone small-shape check, several repeated runs, then the task's
 benchmark command (its correctness gate runs multiple times and after timing).

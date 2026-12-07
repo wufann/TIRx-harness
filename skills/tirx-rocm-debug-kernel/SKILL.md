@@ -36,7 +36,8 @@ For every LDS buffer, check in the generated ISA (`inspect_source("asm")`):
   for, including scale / auxiliary loads, not only the main DMAs.
 - **ds_write -> ds_read** across waves: `lgkmcnt(0)` + barrier.
 - **Inline asm**: LLVM does not track hazards or waits for values produced inside
-  `T.amdgcn.asm`. A result of `mfma_scale_acc` read outside an MFMA needs `wait=True`;
+  `T.amdgcn.asm`. A result of `mfma_scale_acc` read outside an MFMA needs `wait=True`
+  (its inputs are covered by the default `guard=2`);
   an asm that writes M0 must declare `~{m0}`; an asm load result needs your own
   `s_waitcnt` before use.
 - Single-wave workgroups: LLVM deletes `s_barrier`; that is correct, not a bug.
@@ -65,7 +66,8 @@ file or code object. It reports:
   `mfma_scale_acc`, `call_llvm_inline_asm`) whose neighbor came too early; such findings
   are tagged `(inline asm)`. LLVM also does not pad *before* an asm block: operands written
   by a VALU just before it (including LLVM's own `v_accvgpr_mov` copies of a tied
-  accumulator) need 2 wait states before an asm MFMA reads them.
+  accumulator) need 2 wait states before an asm MFMA reads them (`mfma_scale_acc` pads
+  them itself unless called with `guard=0`).
 - `waitcnt`: a register read or overwritten while a load into it is in flight (vmcnt
   completes in order; lgkmcnt only in order while no scalar load is pending). Again from
   inline asm loads, or from an asm `s_waitcnt` you count yourself.

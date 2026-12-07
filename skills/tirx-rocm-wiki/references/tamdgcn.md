@@ -10,7 +10,7 @@ exists. LLVM still schedules and inserts waits around them (see llvm-amdgpu.md).
 |---|---|---|
 | `mfma(shape, dtype, a, b, c)` | `v_mfma_<d>_<shape>_<dtype>` | 23 forms, all checked against numpy (tamdgcn-coverage.md): f32 16x16x4 / 32x32x2 (`float32`); f16 16x16x16 / 32x32x8 (`float16x4`), 16x16x32 / 32x32x16 (`float16x8`); bf16 same shapes (`int16x4` / `int16x8`); i8 16x16x32 / 32x32x16 (`int64`), 16x16x64 / 32x32x32 (`int32x4`), result `int32xN`; fp8 / bf8 / fp8_bf8 / bf8_fp8 16x16x32 / 32x32x16 (`int64`); f64 16x16x4 (`float64`, result `float64x4`) |
 | `mfma_scale(shape, a, b, c, scale_a, scale_b, fmt_a="fp4", fmt_b="fp4", opsel_a=0, opsel_b=0)` | `v_mfma_scale_f32_{16x16x128,32x32x64}_f8f6f4` | fp4: a, b `int32x4` (32 values), fp8: `int32x8`; scales `int32`, byte `opsel` used |
-| `mfma_scale_acc(..., wait=False)` | same, inline asm, accumulator tied in place in AGPRs | as `mfma_scale` |
+| `mfma_scale_acc(..., wait=False, guard=2)` | same, inline asm, accumulator tied in place in AGPRs | as `mfma_scale` |
 
 Lane layout of every `mfma` form (wave64, `kpl = M * K / 64` consecutive K values per lane):
 A row `l % M`, k `(l // M) * kpl .. +kpl`; Bt row `l % N`, same k; D 16x16: col `l % 16`,
@@ -27,9 +27,20 @@ Usage: `acc[T.Ramp(i * 4, 1, 4)] = T.amdgcn.mfma("16x16x32", "bf16", af[...], bf
 
 `mfma_scale_acc` exists because LLVM never selects a scaled MFMA with dst == srcC: a
 kernel with many accumulators then needs a second register set and copies / spills
-them. The asm hides the MFMA from LLVM's hazard recognizer: do not read the result
-outside another MFMA until it has been written back — `wait=True` puts the required
-`s_nop`s inside the same asm block (a separate asm `s_nop` can be reordered away).
+them. The asm hides the MFMA from LLVM's hazard recognizer in both directions:
+
+- before it, operands written by a VALU (scales computed in registers, LLVM's own
+  `v_accvgpr_mov` copies of the accumulator) need 2 wait states. `guard=2` (default) puts
+  `s_nop 1` in front of the MFMA inside the asm. It costs about 2-3% on the MXFP4 GEMMs;
+  pass `guard=0` only where isacheck shows the kernel clean without it. A different MFMA
+  opcode writing the accumulator just before needs `guard=6`.
+- after it, do not read the result outside another MFMA until it has been written back —
+  `wait=True` puts the required `s_nop`s inside the same asm block (a separate asm `s_nop`
+  can be reordered away).
+
+The LLVM in the image also misses one rule for its own MFMAs: two *different* MFMA opcodes
+sharing an accumulator back to back need up to 6 wait states (fixed upstream in 2026-10).
+Keep such chains on separate accumulators, or let isacheck confirm the distance.
 
 ## Memory
 

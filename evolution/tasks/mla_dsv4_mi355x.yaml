@@ -64,9 +64,10 @@ spec: |
   [pages, page, 512]; fp8 pools are repacked into aiter's 584-byte per-token
   layout (448 e4m3 + the last 64 dims as bf16, unit UE8M0 scales) with Q cast
   to bf16; columns 128.. with entries at or past sparse_topk_lens are set to
-  -1 and passed as aiter's second (compressed) cache lists. Only the
-  attention call is timed, launched eagerly (on ROCm a HIP graph replay of
-  it is slower).
+  -1 and passed as aiter's second (compressed) cache lists. The call is
+  SGLang's own: split-KV partials combined by SGLang's gfx_sparse_split_reduce.
+  Only the attention and that combine are timed, launched eagerly (on ROCm a
+  HIP graph replay is slower).
 
   Correctness uses the independent fp32 sparse-attention oracle's bf16
   output. Both outputs are cast to fp32 for PyTorch's additive
@@ -77,4 +78,4 @@ spec: |
   Repeated checks and output poisoning
   remain enabled. The adapter scores all 94 official rows. Scoring is
   baseline GPU time / candidate GPU time, higher is better; each timed call
-  is preceded by a write over a 512 MB buffer, so caches are cold.
+  is preceded by a read over a 512 MB buffer, so caches are cold.

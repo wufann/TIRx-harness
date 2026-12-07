@@ -71,6 +71,12 @@ then `s_barrier()`), and the merging workgroup broadcasts `old` (LDS or `readlan
 wave reads partials. No workgroup ever waits for another. Tested in
 tests/python/backend/rocm/codegen/test_amdgcn_memory.py (8 splits on 8 different XCDs).
 
+Cost: an agent-scope release (`buffer_wbl2 sc1`) is not free and is paid by every workgroup
+that issues it. Measured on MI355X with each workgroup storing 1 KB and then releasing: 1024
+workgroups 7 -> 17 us, 8192 workgroups 7 -> 111 us (about 13 ns per workgroup), independent
+of how the caches were flushed before the call. With many workgroups a separate merge kernel
+(2-4 us) is usually cheaper than a last-arriver merge.
+
 ## Synchronization and scheduling
 
 | Call | Effect |

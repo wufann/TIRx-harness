@@ -295,13 +295,17 @@ _ROCM_FLUSH_BYTES = 512 * 1024 * 1024
 def _time_fn_rocm(fn, args, device, warmup: int, iters: int):
     """Median per-call GPU time with a cold cache hierarchy, from HIP events.
 
-    CUPTI does not exist on ROCm. Each timed call is preceded by a write over a
+    CUPTI does not exist on ROCm. Each timed call is preceded by a read over a
     buffer larger than the Infinity Cache, the counterpart of the CUPTI timer's
-    ``cold_l2_cache``; only the interval between the call's own events is kept.
+    ``cold_l2_cache`` (flashinfer's ``make_l2_flush`` also reads); only the interval
+    between the call's own events is kept. A write-based flush would leave the caches
+    full of dirty lines whose write-back lands in the timed call: on MI355X it added
+    up to 44 us to a 256 MB read.
     """
 
     with torch.cuda.device(device):
-        flush = torch.empty(_ROCM_FLUSH_BYTES // 4, dtype=torch.int32, device=device)
+        flush = torch.zeros(_ROCM_FLUSH_BYTES // 8, dtype=torch.int64, device=device)
+        flush_out = torch.empty((), dtype=torch.int64, device=device)
         for _ in range(warmup):
             fn(*args)
         torch.cuda.synchronize(device)
@@ -310,12 +314,12 @@ def _time_fn_rocm(fn, args, device, warmup: int, iters: int):
             for _ in range(iters)
         ]
         for start, end in events:
-            flush.zero_()
+            torch.sum(flush, dim=0, out=flush_out)
             start.record()
             fn(*args)
             end.record()
         torch.cuda.synchronize(device)
-        del flush
+        del flush, flush_out
         return statistics.median(start.elapsed_time(end) for start, end in events)
 
 

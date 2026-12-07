@@ -15,7 +15,11 @@ onto it exactly:
 - Columns 0..127 are the SWA list of each token; the remaining columns, with entries
   at or past ``sparse_topk_lens`` set to -1, are the compressed list.
 
-The conversion runs in :func:`prepare`, outside timing; only the attention is timed.
+The call is SGLang's own (``hip_flash_mla.aiter_sparse_decode_fwd``): the kernel returns
+split-KV partials (``skip_reduce=True``) that SGLang's ``gfx_sparse_split_reduce`` combines,
+with one split from 1024 query tokens up. Measured on all 94 rows it is about 1% faster than
+aiter's built-in reduce. The conversion runs in :func:`prepare`, outside timing; only the
+attention (and the combine) is timed.
 """
 
 from __future__ import annotations
@@ -23,6 +27,8 @@ from __future__ import annotations
 import torch
 
 SWA_TOPK = 128
+# SGLang runs the kernel unsplit from this many query tokens (batch-invariant prefill).
+SINGLE_SPLIT_MIN_TOKENS = 1024
 NOPE_DIM = 448
 # Per-page trailer of the fp8 layout: one 8-byte UE8M0 group per token (7 used).
 TRAILER_BYTES = 8
@@ -104,10 +110,12 @@ def prepare(
         kv_indptr=uniform_indptr(num_tokens, SWA_TOPK, query.device),
         attn_sink=sinks.float(),
         softmax_scale=float(bmm1_scale),
-        out=torch.empty(q.shape, dtype=torch.bfloat16, device=query.device),
         # Reuse split-K partial buffers across calls instead of allocating per call.
         use_lru_cache_partials=True,
+        skip_reduce=True,
     )
+    if num_tokens >= SINGLE_SPLIT_MIN_TOKENS:
+        call["kv_splits"] = 1
     if compressed_kv_cache is not None and sparse_indices.shape[1] > SWA_TOPK:
         extra = compressed_lists(sparse_indices, sparse_topk_lens)
         call.update(
@@ -123,8 +131,12 @@ def run_prepared(call, shape):
     """Kernel-only dispatch of the call built by :func:`prepare`, output in query's shape."""
 
     from aiter.ops.triton.attention.pa_decode_sparse import pa_decode_sparse
+    from sglang.kernels.ops.attention.sparse_decode_reduce_hip import gfx_sparse_split_reduce
 
-    return pa_decode_sparse(**call).view(shape)
+    out = pa_decode_sparse(**call)
+    if isinstance(out, tuple):  # split-KV partials (acc, m, l)
+        out = gfx_sparse_split_reduce(*out, call["attn_sink"], torch.bfloat16)
+    return out.view(shape)
 
 
 @torch.no_grad()

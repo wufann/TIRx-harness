@@ -30,4 +30,4 @@ spec: |
   Correctness requires torch-isclose rtol=0.01, atol=1.0 against a float32
   dequantize-and-multiply reference for at least 99.99% of elements. Speedup is
   aiter gemm_a4w4 GPU time / candidate GPU time; each timed call is preceded by
-  a write over a 512 MB buffer, so caches are cold.
+  a read over a 512 MB buffer, so caches are cold.

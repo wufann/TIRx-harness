@@ -29,4 +29,4 @@ spec: |
   Correctness requires torch-isclose rtol=0.01, atol=0.1 for at least 99.99% of
   elements on every shape. Speedup is sum(hipBLASLt GPU time) /
   sum(candidate GPU time) across all 12 shapes. Each timed call is preceded by a
-  write over a 512 MB buffer, so caches are cold.
+  read over a 512 MB buffer, so caches are cold.

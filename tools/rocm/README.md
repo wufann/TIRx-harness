@@ -55,6 +55,8 @@ $D/dev_exec.sh <jobid> 'cd TIRx-kernels && HIP_VISIBLE_DEVICES=7 python -m pytes
 | Tool | What |
 | --- | --- |
 | `isa_stats.py` | instruction histogram, MFMA / memory / waitcnt forms and hottest loop of `.s` / code objects (`--symbols` for bundles with zero-size symbols) |
+| `isacheck.py` | static correctness checks of gfx950 assembly: data hazards (LLVM `GCNHazardRecognizer` rules), registers used before their load completes, loops spinning on global memory; the benchmark adapter runs it on every candidate kernel (warnings only) |
+| `isa_model.py` | instruction / register / CFG model shared by `isacheck.py` |
 | `prof_gemm.py` | rocprofv3 PMC passes over our kernel, an exported hsaco or rocBLAS, metrics side by side |
 | `att_summary.py` | rocprofv3 ATT per-instruction stats grouped by instruction class |
 | `att_timeline.py` | MFMA issue cadence of one wave from an ATT timeline |

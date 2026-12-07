@@ -41,7 +41,41 @@ For every LDS buffer, check in the generated ISA (`inspect_source("asm")`):
   `s_waitcnt` before use.
 - Single-wave workgroups: LLVM deletes `s_barrier`; that is correct, not a bug.
 
-## 3. Numerics checklist
+## 3. Static ISA check
+
+`tools/rocm/analysis/isacheck.py` checks the final assembly. The benchmark adapter runs it
+on every kernel a candidate compiles and prints a `# Static ISA check` section after the
+results (warnings only, the score is unaffected). Run it yourself on one kernel:
+
+```python
+import sys; sys.path.insert(0, "tools/rocm/analysis")
+import isacheck
+print(isacheck.check_compiled(compiled).format())  # compiled = tvm_tirx.compile(...) result
+```
+
+or `python tools/rocm/analysis/isacheck.py k.s [k.co ...] [--kernel REGEX]` on an assembly
+file or code object. It reports:
+
+- `hazard`: a result used before the hardware can forward it — independent instructions or
+  `s_nop N` (N+1 wait states) must separate them. The rules are LLVM's for gfx950: an MFMA
+  result read / overwritten by MFMA, VALU or memory (8 / 12 / 20 wait states for 4 / 8 / 16
+  pass XDL ops), a VALU result read by an MFMA (2), DPP, permlane, readlane, trans and
+  `op_sel` / `dst_sel` results, VALU-written SGPRs, M0 before an LDS DMA, the data of a wide
+  store. LLVM pads its own instructions, so a finding means inline asm (`T.amdgcn.asm`,
+  `mfma_scale_acc`, `call_llvm_inline_asm`) whose neighbor came too early; such findings
+  are tagged `(inline asm)`. LLVM also does not pad *before* an asm block: operands written
+  by a VALU just before it (including LLVM's own `v_accvgpr_mov` copies of a tied
+  accumulator) need 2 wait states before an asm MFMA reads them.
+- `waitcnt`: a register read or overwritten while a load into it is in flight (vmcnt
+  completes in order; lgkmcnt only in order while no scalar load is pending). Again from
+  inline asm loads, or from an asm `s_waitcnt` you count yourself.
+- `spin`: a loop that exits on a value loaded from global memory inside the loop: waiting
+  for another workgroup. `error` with an atomic or `s_sleep` in the loop, else `review`.
+
+It cannot see LDS races between waves (addresses are unknown statically): use the
+checklist above for those.
+
+## 4. Numerics checklist
 
 - bf16 data are int16 bit patterns; fp16 uses `float16`. A buffer declared `bfloat16`
   is legalized to f32 and breaks byte-level layouts.
@@ -52,7 +86,7 @@ For every LDS buffer, check in the generated ISA (`inspect_source("asm")`):
 - `cvt_pk_bf16_f32` rounds to nearest even; torch's `.to(torch.bfloat16)` does too.
 - Swizzled LDS: the reader must apply the same `chunk ^ f(row)` as the writer.
 
-## 4. Hangs and faults
+## 5. Hangs and faults
 
 - Hang: usually a barrier not reached by every wave (barrier inside a wave-divergent
   branch, different trip counts per wave) or a wait that can never be satisfied. Kill
@@ -70,7 +104,7 @@ For every LDS buffer, check in the generated ISA (`inspect_source("asm")`):
   (`rocgdb -p <pid>`, then `info agents`, `info dispatches`, `info threads` and `bt`
   on a wave) to show which instruction each wave is stuck at.
 
-## 5. Validate
+## 6. Validate
 
 After a fix: the standalone small-shape check, several repeated runs, then the task's
 benchmark command (its correctness gate runs multiple times and after timing).

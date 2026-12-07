@@ -143,4 +143,5 @@ Hardware approximations (about 1 ulp), single instructions issued on the TRANS p
 | `asm(text, constraints, *args, ty="void", side_effects=True)` | LLVM inline asm; `$0..` operands, constraints `v` / `s` / `a` (AGPR), `=` outputs, tied `"0"`, clobbers `~{m0}` |
 
 Inline asm is opaque to LLVM's hazard recognizer and scheduler model: account for MFMA
-result latency and M0 / exec side effects yourself.
+result latency and M0 / exec side effects yourself. `tools/rocm/analysis/isacheck.py`
+(tirx-rocm-debug-kernel, static ISA check) finds missing wait states and waits around asm.

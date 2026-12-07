@@ -24,6 +24,7 @@ three, and nothing here knows or cares where it goes.
 from __future__ import annotations
 
 import argparse
+import contextlib
 import importlib
 import importlib.util
 import sys
@@ -217,13 +218,63 @@ def run_version(
     workloads = select_workloads(bench, config)
     if version == "baseline":
         return bench.run_suite(config, workloads=workloads)
-    solution = load_solution(workload_dir, version)
-    return bench.run_suite(
-        config,
-        candidate_fn=bench.tirx_run,
-        candidate_prepare_fn=lambda *args: bench.tirx_prepare(solution, *args),
-        workloads=workloads,
-    )
+    with static_isa_check():
+        solution = load_solution(workload_dir, version)
+        return bench.run_suite(
+            config,
+            candidate_fn=bench.tirx_run,
+            candidate_prepare_fn=lambda *args: bench.tirx_prepare(solution, *args),
+            workloads=workloads,
+        )
+
+
+@contextlib.contextmanager
+def static_isa_check():
+    """On ROCm, check the assembly of every kernel the candidate compiles in the block
+    (``tools/rocm/analysis/isacheck.py``) and print the findings after it. Warnings only:
+    neither findings nor a failure of the check itself change the run's outcome."""
+
+    capture = captured = None
+    try:
+        import torch
+
+        if getattr(torch.version, "hip", None):
+            sys.path.insert(0, str(REPO_ROOT / "tools" / "rocm" / "analysis"))
+            import isacheck
+
+            capture = isacheck.capture_compiles()
+            captured = capture.__enter__()
+    except Exception as exc:
+        print(f"\n# Static ISA check\nnot run: {type(exc).__name__}: {exc}")
+        capture = None
+    try:
+        yield
+    finally:
+        if capture is not None:
+            capture.__exit__(None, None, None)
+            _report_isa_check(isacheck, captured)
+
+
+def _report_isa_check(isacheck, captured) -> None:
+    print("\n# Static ISA check (warnings only; does not affect the score)")
+    try:
+        report, seen = isacheck.Report(), set()
+        for compiled in captured:
+            text = isacheck.module_asm(compiled)
+            if text and text not in seen:
+                seen.add(text)
+                report.extend(isacheck.check_asm(text))
+        if not report.kernels:
+            print("no ROCm kernels captured")
+            return
+        print(report.format(limit=20))
+        if report.findings:
+            print(
+                "Details: skills/tirx-rocm-debug-kernel (static ISA check); full list: "
+                "python tools/rocm/analysis/isacheck.py <kernel.s>"
+            )
+    except Exception as exc:
+        print(f"check failed: {type(exc).__name__}: {exc}")
 
 
 def harness_sources(task_name: str) -> dict[str, str]:

@@ -543,7 +543,114 @@ def _mbcnt(high):
     return build
 
 
+def _perm(comp, call, args):
+    a, b, sel = args
+
+    def f(w):
+        x = np.asarray(a(w)).astype(np.int32).view(np.uint8).reshape(LANES, 4)
+        y = np.asarray(b(w)).astype(np.int32).view(np.uint8).reshape(LANES, 4)
+        src = np.concatenate([y, x], axis=1)  # b: bytes 0..3, a: bytes 4..7
+        sv = np.asarray(sel(w)).astype(np.int64)
+        out = np.zeros((LANES, 4), np.uint8)
+        for i in range(4):
+            s = (sv >> (8 * i)) & 0xFF
+            pick = src[LANE_IDS, np.clip(s, 0, 7)]
+            sign_byte = src[LANE_IDS, np.array([1, 3, 5, 7])[np.clip(s - 8, 0, 3)]]
+            sign = np.where(sign_byte & 0x80, 255, 0)
+            out[:, i] = np.where(s < 8, pick, np.where(s < 12, sign, np.where(s == 12, 0, 255)))
+        return out.view(np.int32).reshape(LANES)
+
+    return f
+
+
+_FP4_GRID = np.array([0, 0.5, 1, 1.5, 2, 3, 4, 6])
+
+
+def _fp4_encode(x):
+    """e2m1 codes: nearest even on the grid, saturating at 6; -0 keeps its sign (measured)."""
+    mag = np.minimum(np.abs(x), 6.0)
+    idx = np.searchsorted(_FP4_GRID, mag)
+    lo, hi = np.clip(idx - 1, 0, 7), np.clip(idx, 0, 7)
+    dlo, dhi = mag - _FP4_GRID[lo], _FP4_GRID[hi] - mag
+    code = np.where(dlo < dhi, lo, np.where(dhi < dlo, hi, np.where(lo % 2 == 0, lo, hi)))
+    return (code | np.where(np.signbit(x), 8, 0)).astype(np.uint32)
+
+
+def _cvt_to_fp8(fmt):
+    dt = D.FP8_E4M3 if fmt == "fp8" else D.FP8_E5M2
+
+    def build(comp, call, args):
+        old, a, b, scale, hi = args
+
+        def f(w):
+            s = scale(w).astype(np.float32)
+            q = np.stack([(a(w) / s).astype(np.float32), (b(w) / s).astype(np.float32)], 1)
+            pair = q.astype(dt).view(np.uint8).reshape(LANES, 2).copy().view(np.int16)
+            out = np.array(old(w), copy=True).reshape(LANES, 2)
+            word = np.asarray(hi(w)).astype(bool)
+            out[LANE_IDS, word.astype(int)] = pair.reshape(LANES)
+            return out
+
+        return f
+
+    return build
+
+
+def _cvt_from_fp8(fmt):
+    dt = D.FP8_E4M3 if fmt == "fp8" else D.FP8_E5M2
+
+    def build(comp, call, args):
+        src, scale, hi = args
+
+        def f(w):
+            raw = np.asarray(src(w)).astype(np.int32).view(np.uint8).reshape(LANES, 4)
+            word = np.asarray(hi(w)).astype(int)
+            pair = raw[LANE_IDS[:, None], word[:, None] * 2 + np.arange(2)]
+            vals = pair.copy().view(dt).astype(np.float32)
+            return (vals * scale(w).astype(np.float32)[:, None]).astype(np.float32)
+
+        return f
+
+    return build
+
+
+def _cvt_to_fp4(comp, call, args):
+    old, a, b, scale, byte = args
+
+    def f(w):
+        s = scale(w).astype(np.float32)
+        code = _fp4_encode((a(w) / s).astype(np.float32)) | (
+            _fp4_encode((b(w) / s).astype(np.float32)) << 4
+        )
+        sh = (np.asarray(byte(w)).astype(np.int64) * 8).astype(np.uint32)
+        o = np.asarray(old(w)).astype(np.int32).view(np.uint32)
+        return ((o & ~(np.uint32(0xFF) << sh)) | (code << sh)).view(np.int32)
+
+    return f
+
+
+def _cvt_from_fp4(comp, call, args):
+    src, scale, byte = args
+    grid = np.concatenate([_FP4_GRID, -_FP4_GRID]).astype(np.float32)
+    grid[8] = -0.0
+
+    def f(w):
+        sh = (np.asarray(byte(w)).astype(np.int64) * 8).astype(np.uint32)
+        v = (np.asarray(src(w)).astype(np.int32).view(np.uint32) >> sh) & 0xFF
+        vals = np.stack([grid[v & 0xF], grid[v >> 4]], 1)
+        return (vals * scale(w).astype(np.float32)[:, None]).astype(np.float32)
+
+    return f
+
+
 INTRINSICS = {
+    "llvm.amdgcn.perm": _perm,
+    "llvm.amdgcn.cvt.scalef32.pk.fp8.f32": _cvt_to_fp8("fp8"),
+    "llvm.amdgcn.cvt.scalef32.pk.bf8.f32": _cvt_to_fp8("bf8"),
+    "llvm.amdgcn.cvt.scalef32.pk.f32.fp8": _cvt_from_fp8("fp8"),
+    "llvm.amdgcn.cvt.scalef32.pk.f32.bf8": _cvt_from_fp8("bf8"),
+    "llvm.amdgcn.cvt.scalef32.pk.fp4.f32": _cvt_to_fp4,
+    "llvm.amdgcn.cvt.scalef32.pk.f32.fp4": _cvt_from_fp4,
     "llvm.amdgcn.mbcnt.lo": _mbcnt(False),
     "llvm.amdgcn.mbcnt.hi": _mbcnt(True),
     "llvm.amdgcn.readfirstlane": _readfirstlane,

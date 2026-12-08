@@ -44,6 +44,11 @@ tvm-tirx `tests/python/backend/rocm/`.
 | `rcp` | math | `v_rcp_f32` | llvm-intrinsic | codegen/test_amdgcn_dialect.py::test_transcendentals |
 | `rsq` | math | `v_rsq_f32` | llvm-intrinsic | codegen/test_amdgcn_dialect.py::test_transcendentals |
 | `cvt_pk_bf16_f32` | math | `v_cvt_pk_bf16_f32` | op | codegen/test_amdgcn_dialect.py::test_cvt_pk_bf16 |
+| `cvt_scalef32_pk_fp8_f32` | math | `v_cvt_scalef32_pk_fp8_f32` | llvm-intrinsic | codegen/test_amdgcn_dialect.py::test_scaled_conversions |
+| `cvt_scalef32_pk_f32_fp8` | math | `v_cvt_scalef32_pk_f32_fp8` | llvm-intrinsic | codegen/test_amdgcn_dialect.py::test_scaled_conversions |
+| `cvt_scalef32_pk_fp4_f32` | math | `v_cvt_scalef32_pk_fp4_f32` | llvm-intrinsic | codegen/test_amdgcn_dialect.py::test_scaled_conversions |
+| `cvt_scalef32_pk_f32_fp4` | math | `v_cvt_scalef32_pk_f32_fp4` | llvm-intrinsic | codegen/test_amdgcn_dialect.py::test_scaled_conversions |
+| `perm` | math | `v_perm_b32` | llvm-intrinsic | codegen/test_amdgcn_dialect.py::test_scaled_conversions |
 | `asm` | escape | `s_nop` | inline-asm | codegen/test_amdgcn_table.py::test_asm |
 
 ## mfma(shape, dtype)

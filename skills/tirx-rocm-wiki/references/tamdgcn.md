@@ -157,6 +157,11 @@ Hardware approximations (about 1 ulp), single instructions issued on the TRANS p
 |---|---|
 | `readfirstlane(v)` | `v_readfirstlane_b32`, value of the first active lane as a uniform `int32` |
 | `cvt_pk_bf16_f32(lo, hi)` | two f32 -> packed bf16x2 (RNE) in an `int32`, `lo` in bits 15:0 |
+| `cvt_scalef32_pk_fp8_f32(a, b, scale, old=None, hi=False, fmt="fp8")` | `a / scale`, `b / scale` -> fp8 (e4m3fn) or `fmt="bf8"` (e5m2), RNE, overflow -> NaN / inf (no saturation), into 16-bit word `hi` of `old` (`a` low byte); returns the `int32` |
+| `cvt_scalef32_pk_f32_fp8(src, scale, hi=False, fmt="fp8")` | the two fp8 / bf8 bytes of word `hi` of `src`, times `scale` -> `float32x2` |
+| `cvt_scalef32_pk_fp4_f32(a, b, scale, old=None, byte=0)` | `a / scale`, `b / scale` -> fp4 (e2m1, RNE, saturating at 6, -0 keeps its sign) into byte `byte` of `old` (`a` low nibble) |
+| `cvt_scalef32_pk_f32_fp4(src, scale, byte=0)` | the two fp4 values of byte `byte` of `src`, times `scale` -> `float32x2` |
+| `perm(a, b, sel)` | `v_perm_b32`: result byte i = byte `sel_i` of `{a, b}` (`b` bytes 0..3, `a` 4..7); selector 12 -> 0x00, >= 13 -> 0xff, 8..11 -> sign of b byte 1 / 3, a byte 1 / 3 |
 | `T.Cast("float32xN", <float8_e4m3fn / e5m2 xN>)` and back | `v_cvt_pk_f32_fp8` / `v_cvt_pk_fp8_f32` (`_bf8` for e5m2); a plain cast, no dialect call (see tvmscript-rocm.md, Types) |
 | `asm(text, constraints, *args, ty="void", side_effects=True)` | LLVM inline asm; `$0..` operands, constraints `v` / `s` / `a` (AGPR), `=` outputs, tied `"0"`, clobbers `~{m0}` |
 

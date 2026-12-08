@@ -40,7 +40,7 @@ s_setprio 1  MFMA x16  s_setprio 0  s_barrier
 ```
 
 Two wave groups alternate memory and compute phases aligned by barriers; `s_setprio 1`
-favours the group issuing MFMAs. Even this C++ library pins its core instructions with
+favours the group issuing MFMAs (`txl.rocm.PingPong` emits this structure, see txl-rocm.md). Even this C++ library pins its core instructions with
 inline asm to stop the compiler from rescheduling them.
 
 ## MXFP4 (aiter `f4gemm_bf16_per1x32Fp4_BpreShuffle_256x256`)

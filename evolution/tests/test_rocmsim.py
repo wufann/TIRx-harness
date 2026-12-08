@@ -268,3 +268,58 @@ def test_ring_every_wait_and_barrier_is_needed():
         if not any(m.check == "race" for m in bad.findings):
             missed.append((sid, kind))
     assert not missed, missed
+
+
+def _pingpong(kt=3):
+    """TIRx-lite PingPong: 8 waves in two groups; per step a memory phase writes the group's
+    LDS buffer and a compute phase reads the slot of the next wave of the group."""
+    txl = pytest.importorskip("tirx_kernels.tirx_lite")
+
+    @txl.kernel()
+    def pingpong(x: txl.Tensor((kt * 512,), "int32"), out: txl.Tensor((512,), "int32")):
+        txl.device_entry(launch=txl.rocm.LaunchConfig(grid=1, block=512))
+        lane = txl.lane_id()
+        pp = txl.rocm.PingPong(txl.wave_id(), num_waves=8)
+        w = pp.wave_in_group()
+        bufs = [txl.alloc_tensor((256,), "int32", scope="shared") for _ in range(2)]
+        acc = txl.alloc_local((1,), "int32")
+        v = txl.alloc_local((1,), "int32")
+        txl.tensor_store(acc, [0], txl.int32(0))
+
+        def program(group):
+            with txl.serial(kt) as k:
+                with pp.memory(lgkmcnt=0):
+                    src = x.ptr_to([k * 512 + group * 256 + w * 64 + lane])
+                    txl.tensor_store(v, [0], txl.amdgcn.load(src, "int32"))
+                    txl.amdgcn.store(bufs[group].ptr_to([w * 64 + lane]), v[0])
+                with pp.compute(lgkmcnt=0):
+                    nxt = bufs[group].ptr_to([((w + 1) % 4) * 64 + lane])
+                    txl.tensor_store(v, [0], txl.amdgcn.load(nxt, "int32"))
+                    txl.tensor_store(acc, [0], acc[0] + v[0])
+            txl.amdgcn.store(out.ptr_to([group * 256 + w * 64 + lane]), acc[0])
+
+        pp.run(program)
+
+    return pingpong
+
+
+def test_pingpong_phase_barriers_are_needed():
+    """Clean as written; dropping a phase barrier races. The lead / tail barriers only offset
+    the groups (each group has its own buffer), so dropping one of them does not."""
+    try:
+        with rocmsim.capture():
+            f = _pingpong().compile()
+    except Exception as exc:
+        pytest.skip(f"cannot compile for gfx950: {exc}")
+    x = np.random.default_rng(0).integers(-1000, 1000, 3 * 512).astype(np.int32)
+    res = rocmsim.racecheck(f, x, np.zeros(512, np.int32))
+    assert checks(res) == [], res.format()
+    expect = np.roll(x.reshape(3, 2, 4, 64).sum(axis=0), -1, axis=1).reshape(512)
+    np.testing.assert_array_equal(res.memories["out"].data.view(np.int32), expect)
+    racy = []
+    for sid, kind, _ in res.sync_points["pingpong_kernel"]:
+        if kind != "barrier":
+            continue
+        bad = rocmsim.racecheck(f, x, np.zeros(512, np.int32), drop=[sid])
+        racy.append(any(m.check == "race" for m in bad.findings))
+    assert racy == [True, True, False, False, True, True], racy

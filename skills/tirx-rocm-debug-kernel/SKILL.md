@@ -110,7 +110,10 @@ print(rocmsim.parity(f, *gpu_args).format())  # simulate, run on the GPU, compar
 - `workgroups=[(bx, by, bz), ...]` picks the blocks (default: all if at most 3, else the
   first two and the last); a few seconds per GEMM tile.
 - `drop=[id]` leaves out barrier / waitcnt number `id` (`res.sync_points` lists them with
-  source lines): a sync point whose removal reports nothing is not protecting anything.
+  source lines): a sync point whose removal reports nothing is not protecting anything on
+  those inputs and workgroups, and is a candidate to delete (confirm on the GPU and check
+  the rows that take other code paths). The converse is not a GPU test: a removal that
+  races may still pass on the GPU for many runs because the timing never exposes it.
 - `INCOMPLETE: <op>` means an operation without simulator semantics (e.g. an unusual
   inline asm instruction); nothing after it ran.
 - Values are bit-exact except float MFMA sums (the hardware's internal rounding is not

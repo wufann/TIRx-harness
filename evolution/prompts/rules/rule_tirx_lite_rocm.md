@@ -4,8 +4,9 @@
   `txl.amdgcn` (MFMA / scaled MFMA, `load` / `store`, `buffer_load` / `buffer_store`,
   DMA into LDS, waits, barriers, scheduling groups). `txl.amdgcn.asm` may express
   single instructions the dialect lacks; do not write a kernel's main loop or whole
-  body as one inline-asm block. `txl.rocm.LdsRing` and `txl.rocm.interleave` are the
-  pipeline helpers; `txl.smem_pool` and `txl.specialize` are CUDA-only.
+  body as one inline-asm block. `txl.rocm.LdsRing`, `txl.rocm.PingPong` and
+  `txl.rocm.interleave` are the pipeline helpers; `txl.specialize` roles own wave
+  ranges (no `regs=`); `txl.smem_pool` is CUDA-only.
 - Convert numbers with plain casts, not inline asm: `txl.cast(v, "float32x8")` on a
   `float8_e4m3fn` / `float8_e5m2` vector (loaded as such, or
   `txl.reinterpret(word, ty="float8_e4m3fnx4")`) lowers to `v_cvt_pk_f32_fp8` /

@@ -40,8 +40,31 @@ f = k.compile()                           # gfx950 target + the entry's llvm-opt
   functions (no `@T.inline`).
 - **Coordinates.** `txl.wave_id()` (64 lanes, wave-uniform), `txl.lane_id()` (0..63),
   `txl.thread_id()`, `txl.cta_id()`. `txl.warp_id()` is CUDA's 32-lane warp and raises here.
-- **CUDA-only pieces**: `txl.smem_pool()` and `txl.specialize()` raise on a ROCm entry;
-  `txl.ptx` / `txl.cuda` instructions are CUDA instructions and do not compile for gfx950.
+- **CUDA-only pieces**: `txl.smem_pool()` raises on a ROCm entry; so do `txl.warp_id()`,
+  `txl.warp_id_in_role()` and the register parts of `txl.specialize` (below). `txl.ptx` /
+  `txl.cuda` instructions are CUDA instructions and do not compile for gfx950.
+
+## Wave roles (`txl.specialize`)
+
+```python
+sp = txl.specialize()
+producer = sp.role("producer", waves=[0])            # contiguous wave ranges
+consumer = sp.role("consumer", waves=[1, 2, 3], prio=1)
+with producer:                                       # if wave_id == 0
+    ...
+with consumer:                                       # else if 1 <= wave_id <= 3
+    w = txl.wave_id_in_role()                        # 0..2; txl.tid_in_role() 0..191
+txl.amdgcn.s_barrier()                               # at workgroup scope: every wave
+```
+
+- Guards compare the `readfirstlane`'d wave id, so they are scalar branches. The roles must
+  partition `0 .. waves - 1` (checked when the entry closes); adjacent role blocks become one
+  if / else-if chain (`txl.specialize(chain_dispatch=False)` keeps them separate).
+- `prio=` emits `s_setprio(prio)` at the start of each role block and `s_setprio(0)` at its
+  end. CDNA has no `setmaxnreg`: `regs=`, `warpgroup` and `register_scope` raise.
+- Every wave must pass the same number of `s_barrier`s; put barriers at workgroup scope or
+  give every role the same count. A wave's LDS writes another wave reads after a barrier
+  need `s_waitcnt lgkmcnt(0)` before that barrier.
 
 ## Pipeline helpers (`txl.rocm`)
 
@@ -58,6 +81,26 @@ f = k.compile()                           # gfx950 target + the entry's llvm-opt
 - Trace-time checks: reading a region before a `sync` covered its loads, and refilling a
   region that was read since the last barrier, both raise -- the two ways a hand-written
   `s_waitcnt` / `s_barrier` schedule races.
+- `PingPong(txl.wave_id(), num_waves=8, prio=1)`: two groups of waves (`wave_id // 4`; one
+  wave of each group per SIMD) run the same program one phase apart, so one group's memory
+  phase overlaps the other's MFMAs (HipKittens' 8-wave schedule):
+
+  ```python
+  pp = txl.rocm.PingPong(txl.wave_id(), num_waves=8)
+  def program(group):                     # traced once per group (0 / 1)
+      with txl.serial(KT) as k:
+          with pp.memory(lgkmcnt=0):      # ds_reads / DMAs; optional wait; s_barrier
+              ...
+          with pp.compute():              # s_setprio 1; MFMAs; s_setprio 0; s_barrier
+              ...
+  pp.run(program)                         # if group 0: body; barrier  else: barrier; body
+  ```
+
+  `pp.wave_in_group()` is the wave's index in its group. Trace-time checks: both groups emit
+  the same phase sequence (the barriers pair up), phases alternate memory / compute and do not
+  nest. Barriers inside a phase (`s_barrier`, `LdsRing.sync`) break the pairing; wait with
+  `vmcnt=` / `lgkmcnt=` on the phase or `LdsRing.wait` instead. A loop body must hold an even
+  number of phases, and both groups must run it equally often.
 - `interleave(n_mfma, fillers, lead=(mask, n))` emits `sched_group_barrier` groups placing one
   filler (`SG.DS_READ`, `SG.VMEM_READ`, ...) between near-equal runs of MFMAs; `alternate(a, b)`
   merges filler lists round-robin.

@@ -36,11 +36,23 @@ Without `s_setprio` (`prio=None`) 8192^3 drops to 0.97 ms from 0.73 ms: the prio
 lets the computing group win issue. Two waves per SIMD hide DMA latency that the 4-wave
 kernel exposes (the cold-cache gain is larger than the warm one).
 
-Smaller tiles for grids 256x256 does not fill: `make_bf16_gemm_pingpong(M, N, K, BM, BN, BK)`
-with BM, BN in {128, 256}, BK in {64, 128} (two stages must fit in 160 KB: no 128x256 /
-256x128 at BK=128). Wave tile (BM/2) x (BN/4); the epilogue packs the wave tiles into the
-stage buffers. 128x256 (BK=64) and 128x128 (BK=64) beat every TVMScript `t128_*` variant
-on every mid / small shape measured (see `dispatch.py` below); 256x128 and BK=128 never won.
+Other tiles: `make_bf16_gemm_pingpong(M, N, K, BM, BN, BK)` with BM in {128, 256}, BN in
+{128, 192, 256}, BK in {64, 128} (two stages must fit in 160 KB: no 128x256 / 256x128 at
+BK=128). Wave tile (BM/2) x (BN/4); the epilogue packs the wave tiles into the stage
+buffers (chunk swizzle by XOR for power-of-two chunk counts, by rotation for 192). N need
+only be a multiple of 8: the last tile column may be partial (the Bt resource is clamped,
+so loads past N read zero, and the stores past N are masked). 128x256 (BK=64) and 128x128
+(BK=64) beat every TVMScript `t128_*` variant on every mid / small shape measured;
+256x192 fixes tile quantization (2048x11008x4096: 344 tiles of 256x256 = 1.34 waves, 464
+of 256x192 = 1.81; 90% -> 96% of hipBLASLt warm, 88% -> 101% cold in an A/B run);
+256x128 and BK=128 never won.
+
+`group_m=4` (default) reorders tiles for the XCDs: workgroup L runs on XCD L % 8, so each
+XCD gets a contiguous range of logical tiles, walked `group_m` tile rows at a time, and the
+workgroups sharing an L2 share A rows and B columns. Same-run A/B against the launch order
+(warm / cold, % of hipBLASLt): 8192x2048x4096 90 -> 94 / 97 -> 98, 4096x11008x4096
+90 -> 96 / 92 -> 97, 2048x11008x4096 82 -> 85 / 78 -> 82, 8192x4096x2048 87 -> 90; neutral
+on 8192^3 and 4096^3; `group_m=16` is worse.
 
 ## txl_mxfp4_gemm_pingpong.py — MXFP4 GEMM, 8-wave ping-pong
 
@@ -83,20 +95,6 @@ Measured on MI355X (cold-ish, best of 3): `w4e_prio_bf16_agpr_bdma_lepi` 1288 TF
 4096^3 (~95-99% of hipBLASLt), 1440 TFLOPS at 8192^3 (88%). For grids smaller than one
 256x256 tile per CU, `t128_*` (128x128 tiles) beats the 256x256 variants.
 
-## dispatch.py — shape -> kernel
-
-`--tune [--kind bf16|mxfp4]` measures every candidate on a shape list and writes a JSON
-table; `heuristic(M, N, K)` / `mxfp4_heuristic` are the rules distilled from it. BF16
-candidates: the TVMScript variants above and the ping-pong kernel as `pp{BM}x{BN}k{BK}`;
-MXFP4: `w4` (4-wave), `pp256`, `pp128`. Measured on MI355X (warm), the rules pick the best
-candidate on all 20 BF16 and 15 MXFP4 shapes:
-
-- BF16: the ping-pong kernel on the largest tile that fills the 256 CUs -- 256x256 if those
-  tiles cover the CUs (4-18% over `w4e_prio_bf16_agpr`), else 128x256 (5-28% over the best
-  `t128_*`; 8192x1024x2048 796 -> 1035 TFLOPS), else 128x128 (5-15%).
-- MXFP4: `pp256` if 256x256 tiles cover the CUs (5-9% over `w4`), else `pp128`
-  (1.2-2.0x over `w4`).
-
 Structure to reuse: per-stage LDS allocations with the stage helper called twice per
 loop iteration, 16-byte DMA chunks XOR-swizzled (`chunk ^ (row % 8)`), substep-1
 fragments read during substep-0 MFMAs, the schedule emitted by a plain Python function
@@ -120,7 +118,29 @@ LDS buffers. Requires M, N multiples of 256 and K a multiple of 512.
 `random_mxfp4` makes test data; `shuffle_scales` / `shuffle_b` are host-side layout
 transforms (fine for weights; activation scales must be handled inside the timed call).
 
+## dispatch.py — shape -> kernel
+
+`--tune [--kind bf16|mxfp4] [--cold]` measures every candidate on a shape list (warm, or
+each call after a 512 MB read flush) and writes a JSON table; `heuristic(M, N, K)` /
+`mxfp4_heuristic` are the rules distilled from it. BF16 candidates: the TVMScript variants
+above and the ping-pong kernel as `pp{BM}x{BN}k{BK}`; MXFP4: `w4` (4-wave), `pp256`,
+`pp128`.
+
+- BF16 (25 shapes, MI355X): the rule picks the best candidate on all 25, warm and cold.
+  It models each ping-pong tile's time as waves of tiles over the 256 CUs x tile area /
+  the tile's full-GPU efficiency (256x256 1.0, 256x192 0.88, 128x256 0.87, 128x128 0.78),
+  and takes a smaller tile only if it is modelled at least 10% faster (a partly filled wave
+  of big tiles runs faster than its full-GPU efficiency). In effect: 256x256 when its tiles
+  fill the CUs (4-18% over `w4e_prio_bf16_agpr`); 256x192 when 256x256 would leave a mostly
+  empty last wave (2048x11008x4096, N = 5504 / 3072 shapes); else 128x256 (5-28% over the
+  best `t128_*`); else 128x128 (5-15%). Every best candidate was a ping-pong tile.
+- MXFP4 (15 shapes, warm): `pp256` if 256x256 tiles cover the CUs (5-9% over `w4`), else
+  `pp128` (1.2-2.0x over `w4`); best on all 15.
+- Still behind hipBLASLt (warm): narrow-N full grids (8192x2048x4096 ~87%, 8192x4096x2048
+  ~90%) and 2048x11008x4096 (~88-96% depending on the run).
+
 ## common.py
 
-`bench(fn)` (event timing), `loop_summary(asm)` (instruction counts and waits of the
+`bench(fn)` (warm, wall-clock over 30 calls), `bench_cold(fn)` (median of per-call event
+times after a 512 MB read flush), `loop_summary(asm)` (instruction counts and waits of the
 main loop), `spread(total, groups)`.

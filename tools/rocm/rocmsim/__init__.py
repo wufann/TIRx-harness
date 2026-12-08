@@ -66,6 +66,7 @@ class Removable:
 
     single: dict = field(default_factory=dict)  # kernel -> [(id, kind, location)] one at a time
     together: dict = field(default_factory=dict)  # kernel -> ids removable all at once
+    unmodelled: dict = field(default_factory=dict)  # kernel -> lgkmcnt-only waits (not tried)
     points: dict = field(default_factory=dict)  # kernel -> all (id, kind, location)
     baseline: Result | None = None
 
@@ -80,6 +81,11 @@ class Removable:
                 f"{len(self.together.get(name, []))} together {sorted(self.together.get(name, []))}"
             )
             lines += [f"  #{sid} {kind} at {where}" for sid, kind, where in single]
+            if self.unmodelled.get(name):
+                lines.append(
+                    "  not tried (LDS access latency is not simulated): "
+                    f"{[p[0] for p in self.unmodelled[name]]}"
+                )
         lines.append(
             "Removable means: no finding and the same output on these inputs and workgroups. "
             "Confirm on the GPU, and on inputs / workgroups that take other code paths."
@@ -101,7 +107,8 @@ def removable(compiled, *args, kernels=None, **kwargs) -> Removable:
     finding and leaves every output byte unchanged. Then drops those points together, keeping
     them greedily in program order while the run stays clean. ``kernels``: names to examine
     (default all launched). Other keyword arguments go to ``Program.run`` (e.g.
-    ``workgroups``). The baseline must be clean, else nothing is reported."""
+    ``workgroups``). The baseline must be clean, else nothing is reported. Waits on
+    ``lgkmcnt`` alone are not tried: LDS accesses complete at once in the simulator."""
     prog = getattr(compiled, "rocmsim_program", None)
     if prog is None:
         raise ValueError("compile the kernel inside rocmsim.capture() first")
@@ -126,7 +133,11 @@ def removable(compiled, *args, kernels=None, **kwargs) -> Removable:
     for name, points in base.sync_points.items():
         if kernels is not None and name not in kernels:
             continue
-        single = [p for p in points if clean({name: [p[0]]})]
+        # the simulator completes LDS accesses at once, so it cannot tell whether an
+        # lgkmcnt-only wait is needed: leave those out
+        lds_only = [p for p in points if p[1].startswith("s_waitcnt") and "vmcnt" not in p[1]]
+        report.unmodelled[name] = lds_only
+        single = [p for p in points if p not in lds_only and clean({name: [p[0]]})]
         report.single[name] = single
         kept = []
         for sid, _, _ in single:

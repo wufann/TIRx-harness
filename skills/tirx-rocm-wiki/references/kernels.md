@@ -36,6 +36,14 @@ Without `s_setprio` (`prio=None`) 8192^3 drops to 0.97 ms from 0.73 ms: the prio
 lets the computing group win issue. Two waves per SIMD hide DMA latency that the 4-wave
 kernel exposes (the cold-cache gain is larger than the warm one).
 
+Limits measured on an FP16 GEMM shape set (cold-cache official timer): the 4-wave kernel
+compared above has one stage of DMA lookahead. A 4-wave 128x128-per-wave kernel that
+refills half a slot at a time (two regions per slot, `LdsRing(..., regions=...)`, giving
+1.5 stages of lookahead) was ~1% faster overall than the tuned ping-pong kernel. On the
+largest shapes 8 waves of 128x64 read 1/3 more LDS per flop than 4 waves of 128x128, which
+costs under the 1400 W power cap; ping-pong wins on latency, the 4-wave region ring on LDS
+traffic.
+
 Other tiles: `make_bf16_gemm_pingpong(M, N, K, BM, BN, BK)` with BM in {128, 256}, BN in
 {128, 192, 256}, BK in {64, 128} (two stages must fit in 160 KB: no 128x256 / 256x128 at
 BK=128). Wave tile (BM/2) x (BN/4); the epilogue packs the wave tiles into the stage

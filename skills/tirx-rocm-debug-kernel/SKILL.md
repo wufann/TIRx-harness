@@ -109,6 +109,11 @@ print(rocmsim.parity(f, *gpu_args).format())  # simulate, run on the GPU, compar
   (review): waves ran different numbers of barriers.
 - `workgroups=[(bx, by, bz), ...]` picks the blocks (default: all if at most 3, else the
   first two and the last); a few seconds per GEMM tile.
+- `rocmsim.removable(f, *args)` tries every barrier / waitcnt: it lists the ones whose
+  removal adds no finding and changes no output, then which of them can go together
+  (`print(rep.format())`; `kernels=[...]`, `workgroups=...` as for `racecheck`). A clean
+  baseline is required. Useful for trimming a working schedule: removing the points one
+  run found unneeded made that kernel ~6% faster with identical GPU output.
 - `drop=[id]` leaves out barrier / waitcnt number `id` (`res.sync_points` lists them with
   source lines): a sync point whose removal reports nothing is not protecting anything on
   those inputs and workgroups, and is a candidate to delete (confirm on the GPU and check

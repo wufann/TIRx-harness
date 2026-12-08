@@ -323,3 +323,31 @@ def test_pingpong_phase_barriers_are_needed():
         bad = rocmsim.racecheck(f, x, np.zeros(512, np.int32), drop=[sid])
         racy.append(any(m.check == "race" for m in bad.findings))
     assert racy == [True, True, False, False, True, True], racy
+
+
+def test_removable_sync_points():
+    """A doubled barrier: either one alone can go, not both; the ring needs all of its own."""
+
+    @T.function
+    def func(X: T.Tensor((128,), "int32"), Y: T.Tensor((128,), "int32")):
+        with T.launch_thread("blockIdx.x", 1):
+            with T.launch_thread("threadIdx.x", 128) as tx:
+                S = T.alloc_tensor(ty_args=[T.Tensor((128,), "int32", scope="shared")])
+                S[tx] = X[tx]
+                T.amdgcn.s_barrier()
+                T.amdgcn.s_barrier()
+                Y[tx] = S[(tx + 64) % 128]
+
+    f = compile_sim(func)
+    rep = rocmsim.removable(f, np.arange(128, dtype=np.int32), np.zeros(128, np.int32))
+    (name,) = rep.points
+    assert len(rep.single[name]) == 2 and len(rep.together[name]) == 1, rep.format()
+
+    try:
+        with rocmsim.capture():
+            ring = _region_ring().compile()
+    except Exception as exc:
+        pytest.skip(f"cannot compile for gfx950: {exc}")
+    x = np.random.default_rng(0).integers(-1000, 1000, KT * 256).astype(np.int32)
+    rep = rocmsim.removable(ring, x, np.zeros(128, np.int32))
+    assert rep.single == {"ring_sum_kernel": []} and rep.together == {"ring_sum_kernel": []}

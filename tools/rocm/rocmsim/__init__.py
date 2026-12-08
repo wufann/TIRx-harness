@@ -36,7 +36,17 @@ import numpy as np
 from .dtypes import Incomplete
 from .sim import Program, Result, _to_bytes, capture
 
-__all__ = ["Incomplete", "Program", "Result", "capture", "parity", "parity_mode", "racecheck"]
+__all__ = [
+    "Incomplete",
+    "Program",
+    "Removable",
+    "Result",
+    "capture",
+    "parity",
+    "parity_mode",
+    "racecheck",
+    "removable",
+]
 
 
 def racecheck(compiled, *args, **kwargs) -> Result:
@@ -45,6 +55,85 @@ def racecheck(compiled, *args, **kwargs) -> Result:
     if prog is None:
         raise ValueError("compile the kernel inside rocmsim.capture() first")
     return prog.run(*args, **kwargs)
+
+
+_SYNC_CHECKS = ("race", "barrier", "spin", "oob", "uninit")
+
+
+@dataclass
+class Removable:
+    """Sync points whose removal changes nothing the simulator can see (see ``removable``)."""
+
+    single: dict = field(default_factory=dict)  # kernel -> [(id, kind, location)] one at a time
+    together: dict = field(default_factory=dict)  # kernel -> ids removable all at once
+    points: dict = field(default_factory=dict)  # kernel -> all (id, kind, location)
+    baseline: Result | None = None
+
+    def format(self) -> str:
+        if self.baseline is not None and self.baseline.incomplete:
+            return "removable: baseline INCOMPLETE: " + self.baseline.incomplete
+        lines = []
+        for name, points in self.points.items():
+            single = self.single.get(name, [])
+            lines.append(
+                f"{name}: {len(points)} sync points, {len(single)} removable one at a time, "
+                f"{len(self.together.get(name, []))} together {sorted(self.together.get(name, []))}"
+            )
+            lines += [f"  #{sid} {kind} at {where}" for sid, kind, where in single]
+        lines.append(
+            "Removable means: no finding and the same output on these inputs and workgroups. "
+            "Confirm on the GPU, and on inputs / workgroups that take other code paths."
+        )
+        return "\n".join(lines)
+
+
+def _host_copy(arg):
+    if isinstance(arg, (int, float, np.integer, np.floating)):
+        return arg
+    return _readback(arg).copy()
+
+
+def removable(compiled, *args, kernels=None, **kwargs) -> Removable:
+    """Which barriers / waits of a compiled kernel the simulation does not need.
+
+    Runs the kernel as written, then once per sync point with that point dropped, and keeps
+    the points whose removal adds no race / barrier / spin / out-of-bounds / uninitialized
+    finding and leaves every output byte unchanged. Then drops those points together, keeping
+    them greedily in program order while the run stays clean. ``kernels``: names to examine
+    (default all launched). Other keyword arguments go to ``Program.run`` (e.g.
+    ``workgroups``). The baseline must be clean, else nothing is reported."""
+    prog = getattr(compiled, "rocmsim_program", None)
+    if prog is None:
+        raise ValueError("compile the kernel inside rocmsim.capture() first")
+    host = [_host_copy(a) for a in args]
+
+    def run(drop):
+        fresh = [a.copy() if isinstance(a, np.ndarray) else a for a in host]
+        res = prog.run(*fresh, drop=drop, **kwargs)
+        bad = {(f.check, f.message) for f in res.findings if f.check in _SYNC_CHECKS}
+        out = {n: m.data.tobytes() for n, m in res.memories.items()}
+        return res, bad, out
+
+    base, base_bad, base_out = run({})
+    report = Removable(baseline=base, points=dict(base.sync_points))
+    if base.incomplete or any(f.severity == "error" for f in base.findings):
+        return report
+
+    def clean(drop):
+        res, bad, out = run(drop)
+        return not res.incomplete and bad <= base_bad and out == base_out
+
+    for name, points in base.sync_points.items():
+        if kernels is not None and name not in kernels:
+            continue
+        single = [p for p in points if clean({name: [p[0]]})]
+        report.single[name] = single
+        kept = []
+        for sid, _, _ in single:
+            if clean({name: [*kept, sid]}):
+                kept.append(sid)
+        report.together[name] = kept
+    return report
 
 
 @dataclass

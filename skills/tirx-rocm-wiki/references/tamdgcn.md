@@ -19,7 +19,10 @@ rows `(l // 16) * 4 + i`; D 32x32: col `l % 32`, row `(i // 4) * 8 + (l // 32) *
 
 Scale operands: constant zero scales make LLVM select the unscaled
 `v_mfma_f32_<shape>_f8f6f4`, which does not scale at all, while a zero computed at run time
-is E8M0 2^-127 per operand (both measured). Pass 127 for a unit scale.
+is E8M0 2^-127 per operand (both measured). Pass 127 for a unit scale. With unit scales
+and `fmt="fp8"` the 16x16x128 scaled MFMA is a plain fp8 MFMA with 4x the K of
+`mfma("16x16x32", "fp8")`: an fp8 attention kernel measured ~30% faster on its QK and PV
+steps (prefill 79 -> 56 us).
 
 Usage: `acc[T.Ramp(i * 4, 1, 4)] = T.amdgcn.mfma("16x16x32", "bf16", af[...], bf[...], acc[T.Ramp(i * 4, 1, 4)])`.
 `MFMA`, `MFMA_SCALE`, `MX_FORMAT` hold the tables; tamdgcn-coverage.md lists every
@@ -93,7 +96,11 @@ Cost: an agent-scope release (`buffer_wbl2 sc1`) is not free and is paid by ever
 that issues it. Measured on MI355X with each workgroup storing 1 KB and then releasing: 1024
 workgroups 7 -> 17 us, 8192 workgroups 7 -> 111 us (about 13 ns per workgroup), independent
 of how the caches were flushed before the call. With many workgroups a separate merge kernel
-(2-4 us) is usually cheaper than a last-arriver merge.
+(2-4 us) is usually cheaper than a last-arriver merge. A `fence("release" / "acquire",
+"agent")` lowers to `buffer_wbl2` / `buffer_inv` of the XCD's whole L2: a last-arriver
+merge fenced that way measured 2.7x slower than per-access `scope="agent"` stores / loads
+(sc1) plus `s_waitcnt vmcnt(0)` before the ticket atomic, and even that was slower than
+a separate combine launch for split-K partials.
 
 ## Synchronization and scheduling
 

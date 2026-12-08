@@ -336,8 +336,19 @@ class Compiler:
                 "tirx.storage_sync",
             ):
                 sid = len(self.sync_points)
-                kind = "waitcnt" if intrin.endswith("waitcnt") else "barrier"
-                self.sync_points.append((sid, kind, at))
+                kind = "barrier"
+                if intrin.endswith("waitcnt"):
+                    imm = _int_of(value.args[1])
+                    vm = None if imm is None else (imm & 0xF) | (((imm >> 14) & 3) << 4)
+                    lgkm = None if imm is None else (imm >> 8) & 0xF
+                    parts = [
+                        f"vmcnt({vm})" if vm is not None and vm < 63 else "",
+                        f"lgkmcnt({lgkm})" if lgkm is not None and lgkm < 15 else "",
+                    ]
+                    kind = "s_waitcnt " + (" ".join(p for p in parts if p) or "(none)")
+                n = sum(1 for p in self.sync_points if p[1].split()[0] == kind.split()[0])
+                label = at or f"{kind.split()[0]} #{n} in program order"
+                self.sync_points.append((sid, kind, label))
                 if sid in self.drop:
                     return Code(run=lambda w: None)
             if intrin == "llvm.amdgcn.s.barrier":

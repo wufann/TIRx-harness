@@ -50,6 +50,40 @@ Everything below was measured on gfx950 with tvm-tirx `rocm-gfx950`.
 - `amdgpu-waves-per-eu` and `amdgpu-agpr-alloc` change register budgets; check the
   `.vgpr_count` / `.agpr_count` / spill counts in the assembly metadata.
 
+## Known gaps of this LLVM (hazards it does not pad)
+
+The image's AMD LLVM (23.0git, ROCm/llvm-project 8f497e0) predates some upstream hazard
+fixes. The static ISA check after every benchmark reports these as errors without the
+`(inline asm)` tag:
+
+- **MFMA accumulators that partially overlap** (`MFMA result read as SrcC: needs 6, has
+  4`): the register allocator sometimes rotates a chain of MFMAs through overlapping
+  registers (`v[22:25]` then `v[20:23]` then srcC `v[20:23]`). LLVM measures the wait only
+  from the nearest MFMA writing the register, so an earlier MFMA that wrote part of it 4
+  slots back gets too few wait states (the ISA needs 6 for a 4-pass XDL op). Fixed
+  upstream in llvm-project #225989 (Oct 2026). Seen in an fp8 16x16x32 QK chain; it went
+  away when the chain changed (16x16x128 MFMA, different accumulator count). The same
+  fix covers VALU / memory instructions overwriting or reading an MFMA result that an
+  earlier, overlapping MFMA also wrote (`MFMA result overwritten before it is written
+  back` on a `v_accvgpr_read`, seen in the same kernel).
+  Workarounds: change the MFMA chain (accumulator count / order, MFMA shape) until the
+  check is clean; or add the backend option `amdgpu-mfma-padding-ratio=100`
+  (`txl.rocm.KernelAttributes(llvm_options=("amdgpu-mfma-padding-ratio=100",))`), which
+  pads neighbouring MFMAs with `s_nop`: measured 36 -> 11 errors in that kernel at no
+  measurable cost (within 0.5%), but LLVM only pads at an occupancy of 2+ waves per SIMD,
+  so it is not a complete fix.
+- **Two different MFMA opcodes sharing an accumulator back to back** (e.g. a bf16 MFMA
+  then a scaled MFMA on the same registers) need the overlapped wait too (upstream
+  #218363). Keep such chains on separate accumulators.
+
+## Placement LLVM chooses
+
+- Global loads whose address does not depend on the loop (e.g. Q fragments) are hoisted
+  into the entry block, ahead of LDS DMAs you issue first, even across `sched_barrier`;
+  putting them inside a conditional block (`txl.if_`) keeps them after the DMA.
+- `ds_read` / `ds_write` immediate offsets are 16-bit: LDS stages above 64 KB force an
+  extra `v_add_u32` per fragment address (rematerialized under register pressure).
+
 ## Reading the result
 
 The assembly (`inspect_source("asm")`) ends with kernel metadata: `.sgpr_count`,

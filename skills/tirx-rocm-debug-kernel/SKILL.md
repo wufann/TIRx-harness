@@ -46,7 +46,10 @@ For every LDS buffer, check in the generated ISA (`inspect_source("asm")`):
 
 `tools/rocm/analysis/isacheck.py` checks the final assembly. The benchmark adapter runs it
 on every kernel a candidate compiles and prints a `# Static ISA check` section after the
-results (warnings only, the score is unaffected). Run it yourself on one kernel:
+results. It does not change the score, but its errors are real defects: a hazard or a
+missing wait can corrupt results on some inputs or GPUs even when every correctness check
+passes; errors without the `(inline asm)` tag come from known LLVM gaps (tirx-rocm-wiki,
+llvm-amdgpu.md). Run it yourself on one kernel:
 
 ```python
 import sys; sys.path.insert(0, "tools/rocm/analysis")
@@ -81,7 +84,10 @@ below does.
 
 `tools/rocm/rocmsim` runs the kernel's lowered TIR on the CPU for a few workgroups (64
 lanes per wave, EXEC masks, the waves of a workgroup interleaved at barriers) and checks
-every LDS access against the other waves:
+every LDS access against the other waves. The benchmark adapter simulates the first two
+kernel calls of every candidate run and prints a `# rocmsim check` section (no effect on
+the score; its errors are defects like the static check's). Run it yourself on other
+inputs or workgroups:
 
 ```python
 import sys; sys.path.insert(0, "tools/rocm")

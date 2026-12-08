@@ -27,6 +27,7 @@ import argparse
 import contextlib
 import importlib
 import importlib.util
+import os
 import sys
 import types
 from dataclasses import replace
@@ -218,7 +219,7 @@ def run_version(
     workloads = select_workloads(bench, config)
     if version == "baseline":
         return bench.run_suite(config, workloads=workloads)
-    with static_isa_check():
+    with rocm_checks():
         solution = load_solution(workload_dir, version)
         return bench.run_suite(
             config,
@@ -228,13 +229,26 @@ def run_version(
         )
 
 
-@contextlib.contextmanager
-def static_isa_check():
-    """On ROCm, check the assembly of every kernel the candidate compiles in the block
-    (``tools/rocm/analysis/isacheck.py``) and print the findings after it. Warnings only:
-    neither findings nor a failure of the check itself change the run's outcome."""
+_CHECK_NOTE = (
+    "does not change the score; errors are defects that can corrupt results on some "
+    "inputs or GPUs even when every correctness check passes"
+)
+ROCMSIM_CALLS = 2  # kernel calls of the first workload to simulate
 
-    capture = captured = None
+
+@contextlib.contextmanager
+def rocm_checks():
+    """On ROCm, check what the candidate compiles and runs in the block and print the
+    findings after it, without changing the run's outcome (a failing check only prints):
+
+    - static ISA check (``tools/rocm/analysis/isacheck.py``) of every compiled kernel;
+    - rocmsim (``tools/rocm/rocmsim``): the first ``ROCMSIM_CALLS`` kernel calls are
+      simulated on host copies of their arguments, a few workgroups each, for LDS races,
+      out-of-bounds accesses and spins (``TIRX_ROCMSIM=0`` turns it off)."""
+
+    stack = contextlib.ExitStack()
+    isacheck = rocmsim = captured = None
+    calls: list = []
     try:
         import torch
 
@@ -242,21 +256,51 @@ def static_isa_check():
             sys.path.insert(0, str(REPO_ROOT / "tools" / "rocm" / "analysis"))
             import isacheck
 
-            capture = isacheck.capture_compiles()
-            captured = capture.__enter__()
+            captured = stack.enter_context(isacheck.capture_compiles())
+            if os.environ.get("TIRX_ROCMSIM", "1") != "0":
+                sys.path.insert(0, str(REPO_ROOT / "tools" / "rocm"))
+                import rocmsim
+
+                stack.enter_context(rocmsim.capture())
+                stack.enter_context(_snapshot_calls(calls))
     except Exception as exc:
         print(f"\n# Static ISA check\nnot run: {type(exc).__name__}: {exc}")
-        capture = None
     try:
         yield
     finally:
-        if capture is not None:
-            capture.__exit__(None, None, None)
+        stack.close()
+        if isacheck is not None:
             _report_isa_check(isacheck, captured)
+        if rocmsim is not None:
+            _report_rocmsim(rocmsim, calls)
+
+
+@contextlib.contextmanager
+def _snapshot_calls(calls):
+    """Record (program, host copies of the arguments) of the first kernel calls."""
+    from tvm_tirx.codegen import executable
+
+    orig = executable.Executable.__call__
+
+    def call(self, *args, **kwargs):
+        prog = getattr(self, "rocmsim_program", None)
+        if prog is not None and len(calls) < ROCMSIM_CALLS and not kwargs:
+            try:
+                copies = [a.detach().cpu().clone() if hasattr(a, "detach") else a for a in args]
+                calls.append((prog, copies))
+            except Exception:
+                pass
+        return orig(self, *args, **kwargs)
+
+    executable.Executable.__call__ = call
+    try:
+        yield
+    finally:
+        executable.Executable.__call__ = orig
 
 
 def _report_isa_check(isacheck, captured) -> None:
-    print("\n# Static ISA check (warnings only; does not affect the score)")
+    print(f"\n# Static ISA check ({_CHECK_NOTE})")
     try:
         report, seen = isacheck.Report(), set()
         for compiled in captured:
@@ -271,10 +315,29 @@ def _report_isa_check(isacheck, captured) -> None:
         if report.findings:
             print(
                 "Details: skills/tirx-rocm-debug-kernel (static ISA check); full list: "
-                "python tools/rocm/analysis/isacheck.py <kernel.s>"
+                "python tools/rocm/analysis/isacheck.py <kernel.s>. Errors without the "
+                "(inline asm) tag are in LLVM-generated code: see tirx-rocm-wiki for the "
+                "known LLVM gaps and how to avoid them."
             )
     except Exception as exc:
         print(f"check failed: {type(exc).__name__}: {exc}")
+
+
+def _report_rocmsim(rocmsim, calls) -> None:
+    print(f"\n# rocmsim check ({_CHECK_NOTE})")
+    if not calls:
+        print("no kernel calls captured")
+        return
+    for prog, args in calls:
+        try:
+            res = prog.run(*args, spin_limit=20_000)
+            print(res.format())
+        except Exception as exc:
+            print(f"check failed: {type(exc).__name__}: {exc}")
+    print(
+        f"Simulated the first {len(calls)} kernel call(s), a few workgroups each. Details "
+        "and how to run it on other inputs: skills/tirx-rocm-debug-kernel (rocmsim)."
+    )
 
 
 def harness_sources(task_name: str) -> dict[str, str]:

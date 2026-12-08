@@ -46,6 +46,15 @@ _ROCM_RESEARCH_DEBUGGING = """\
 - Invoke `tirx-rocm-debug-kernel` for failures, hangs, suspect results, or changes
   affecting waitcnt / barrier placement, LDS sharing or numerical behavior, then
   run the normal benchmark correctness check.
+- Every candidate benchmark ends with a `# Static ISA check` (gfx950 hazard and wait
+  rules on the final ISA) and a `# rocmsim check` (LDS races between waves,
+  out-of-bounds accesses and spins, simulated on a few workgroups). They do not
+  change the score, but their errors are real defects: a hazard or a missing wait
+  can corrupt results on some inputs, timings or GPUs even when every correctness
+  check passes. A version enters the frontier only when both checks report no
+  errors, or when its `frontier/index.json` entry says for each remaining error why
+  it is harmless. Errors in LLVM-generated code (no `(inline asm)` tag) are compiler
+  defects to work around; `tirx-rocm-wiki` lists the known ones.
 - Reading guides or suggesting commands is not evidence; run the tools."""
 
 

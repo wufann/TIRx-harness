@@ -76,6 +76,14 @@ fixes. The static ISA check after every benchmark reports these as errors withou
   then a scaled MFMA on the same registers) need the overlapped wait too (upstream
   #218363). Keep such chains on separate accumulators.
 
+Inline asm adds its own gap: LLVM pads nothing around `mfma_scale_acc` (or any asm MFMA),
+so when register pressure makes it **spill or copy an accumulator** right after an asm MFMA
+(`scratch_store_dwordx4 a[0:3]`, `v_accvgpr_read`), the copy may read the accumulator before
+the MFMA wrote it back. Seen in an 8-wave ping-pong MXFP4 kernel with a copy of the main loop
+per wave group (256 registers per wave, spills at the join); one shared copy
+(`PingPong.run(..., per_group=False)`) removed the spills and the hazard. The static check
+reports it with the `(inline asm)` tag.
+
 ## Placement LLVM chooses
 
 - Global loads whose address does not depend on the loop (e.g. Q fragments) are hoisted

@@ -4,8 +4,8 @@ The authoring language for ROCm tasks. Full guide: the "ROCm (gfx950)" section o
 `tirx_kernels/tirx_lite/README.md`
 (`python -c "import tirx_kernels.tirx_lite as t, os; print(os.path.dirname(t.__file__))"`).
 Canonical kernels: `tirx_kernels/rocm/txl_bf16_gemm.py`, `txl_mxfp4_gemm.py` (bit-identical
-and as fast as their TVMScript counterparts); `txl_bf16_gemm_pingpong.py` is the BF16 GEMM
-with the 8-wave `PingPong` schedule (faster, see kernels.md).
+and as fast as their TVMScript counterparts); `txl_bf16_gemm_pingpong.py` / `txl_mxfp4_gemm_pingpong.py`
+are the same GEMMs on the 8-wave `PingPong` schedule (faster, see kernels.md).
 
 ## Skeleton
 
@@ -97,7 +97,10 @@ txl.amdgcn.s_barrier()                               # at workgroup scope: every
   pp.run(program)                         # if group 0: body; barrier  else: barrier; body
   ```
 
-  `pp.wave_in_group()` is the wave's index in its group. Worked example:
+  `pp.wave_in_group()` is the wave's index in its group. `pp.run(program, per_group=False)`
+  traces `program` once with `group` a runtime value (lead barrier under `if group == 1`,
+  tail under `if group == 0`): one copy of the loop, which avoids the register spills two
+  copies can cause; waits are then the same for both groups. Worked example:
   `txl_bf16_gemm_pingpong.py` (keep `prio`: without `s_setprio` it is about a third slower
   at 8192^3). Trace-time checks: both groups emit
   the same phase sequence (the barriers pair up), phases alternate memory / compute and do not

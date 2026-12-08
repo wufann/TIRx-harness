@@ -8,6 +8,30 @@ modify them; a candidate must carry its own copy rather than import them.
 variants below (same algorithm, bit-identical results, same speed); start from those when
 writing TIRx-lite. The TVMScript files keep the full variant sets and their measurements.
 
+## txl_bf16_gemm_pingpong.py — BF16 GEMM, 8-wave ping-pong
+
+`make_bf16_gemm_pingpong(M, N, K, prio=1)`: same interface, tile and LDS ring as
+`txl_bf16_gemm.py`, but 8 waves of 128x64 (128 AGPRs) scheduled with `txl.rocm.PingPong`.
+Per stage: R0 reads both substeps' fragments (then `lgkmcnt(0)`), C0 substep-0 MFMAs, R1
+issues this wave's DMAs of stage k + 2, C1 substep-1 MFMAs; the groups run one phase
+apart, so on each SIMD one wave issues MFMAs (`s_setprio 1`) while the other does memory
+work. Stage k + 1 is awaited (`vmcnt(8)`) at the end of group 1's R1 and group 0's C1.
+Main loop unrolled by the two slots; the last two stages are peeled (no DMAs).
+
+Measured on MI355X against `txl_bf16_gemm.py` (4 waves x 128x128, interleaved schedule):
+
+| Shape | warm (`bench`) | cold (512 MB read flush, median) |
+|---|---|---|
+| 4096^3 | 1254 -> 1272 TFLOPS | 1.18-1.21x, on par with hipBLASLt |
+| 8192^3 | 1415 -> 1509 TFLOPS (96% of hipBLASLt) | 1.07-1.10x |
+| 4096x4096x11008 | 1400 -> 1461 | 1.20-1.26x |
+| 2048x11008x4096 | 1027 -> 1086 | 1.14-1.18x |
+| 1024^3 | - | 1.21x (both far from hipBLASLt: 16 tiles) |
+
+Without `s_setprio` (`prio=None`) 8192^3 drops to 0.97 ms from 0.73 ms: the priority is what
+lets the computing group win issue. Two waves per SIMD hide DMA latency that the 4-wave
+kernel exposes (the cold-cache gain is larger than the warm one).
+
 ## bf16_gemm.py — BF16 TN GEMM
 
 `make_gemm_v1(M, N, K, variant)` returns a `@T.function` computing

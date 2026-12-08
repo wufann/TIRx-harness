@@ -52,7 +52,9 @@ bytes with one load, accumulation in place in AGPRs.
 ## What transferred to TIRx (measured on MI355X)
 
 - 4 waves x 128x128 with AGPR accumulators beat 8 waves x 128x64 once the AGPR form is
-  forced (see llvm-amdgpu.md).
+  forced (see llvm-amdgpu.md) -- with one interleaved schedule in every wave. With the
+  ping-pong schedule (`txl.rocm.PingPong`, `txl_bf16_gemm_pingpong.py`) 8 waves x 128x64 beat
+  the 4-wave kernel by 1-7% warm and 7-26% cold-cache (kernels.md).
 - `buffer_load_lds` with a loop-invariant voffset removed all VALU address math from
   the loop; on its own it did not change speed — the bottleneck was MFMA issue cadence.
 - Next-stage DMAs issued early (right after the barrier) beat issuing them late.

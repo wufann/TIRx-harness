@@ -84,6 +84,7 @@ PACKAGED = {
     "qwen38/expand_b64_p8192_n256": ("qwen38_expand", 3, 9, "pinned"),
     "vsa": ("vsa", 3, 50, "all"),
     "vsa_s80000_h8_d128_blk128_topk156_bf16": ("vsa", 3, 50, "pinned"),
+    "rmsnorm_qwen38_mi355x": ("rmsnorm_qwen38", 10, 50, "all"),
 }
 
 # The six CAKE shape-specific tasks favor substantial work within the chosen

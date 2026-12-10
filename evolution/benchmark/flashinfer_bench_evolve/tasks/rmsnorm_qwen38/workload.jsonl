@@ -1,0 +1,8 @@
+{"definition":"rmsnorm_qwen38","solution":null,"workload":{"uuid":"t1-h5120","axes":{"T":1,"H":5120},"inputs":{"x":{"type":"random"},"w":{"type":"random"}}},"evaluation":null}
+{"definition":"rmsnorm_qwen38","solution":null,"workload":{"uuid":"t8-h5120","axes":{"T":8,"H":5120},"inputs":{"x":{"type":"random"},"w":{"type":"random"}}},"evaluation":null}
+{"definition":"rmsnorm_qwen38","solution":null,"workload":{"uuid":"t32-h5120","axes":{"T":32,"H":5120},"inputs":{"x":{"type":"random"},"w":{"type":"random"}}},"evaluation":null}
+{"definition":"rmsnorm_qwen38","solution":null,"workload":{"uuid":"t128-h5120","axes":{"T":128,"H":5120},"inputs":{"x":{"type":"random"},"w":{"type":"random"}}},"evaluation":null}
+{"definition":"rmsnorm_qwen38","solution":null,"workload":{"uuid":"t1024-h5120","axes":{"T":1024,"H":5120},"inputs":{"x":{"type":"random"},"w":{"type":"random"}}},"evaluation":null}
+{"definition":"rmsnorm_qwen38","solution":null,"workload":{"uuid":"t4096-h5120","axes":{"T":4096,"H":5120},"inputs":{"x":{"type":"random"},"w":{"type":"random"}}},"evaluation":null}
+{"definition":"rmsnorm_qwen38","solution":null,"workload":{"uuid":"t16384-h5120","axes":{"T":16384,"H":5120},"inputs":{"x":{"type":"random"},"w":{"type":"random"}}},"evaluation":null}
+{"definition":"rmsnorm_qwen38","solution":null,"workload":{"uuid":"t32768-h5120","axes":{"T":32768,"H":5120},"inputs":{"x":{"type":"random"},"w":{"type":"random"}}},"evaluation":null}

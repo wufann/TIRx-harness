@@ -96,3 +96,31 @@ def test_summary_and_render(tmp_path):
     e2e.append_index(tmp_path, summary)
     rows = (tmp_path / "index.md").read_text().splitlines()
     assert len(rows) == 4 and "isa 2 / sim 1 / asm 0" in rows[-1]
+
+
+def test_new_task_scaffold(tmp_path, monkeypatch):
+    import new_task
+
+    spec_path = Path(__file__).resolve().parents[2] / "tools/rocm/e2e/task_specs"
+    s = new_task.load_spec(spec_path / "rmsnorm_qwen38_mi355x.py")
+    monkeypatch.setattr(new_task, "TASKS", tmp_path / "tasks")
+    monkeypatch.setattr(new_task, "DECLS", tmp_path)
+    adapter = tmp_path / "adapter.py"
+    adapter.write_text('PACKAGED = {\n    "x": ("x", 1, 1, "all"),\n}\n')
+    monkeypatch.setattr(new_task, "ADAPTER", adapter)
+    pkg = new_task.write_package(s, force=False)
+    assert {p.name for p in pkg.iterdir()} == {
+        "__init__.py",
+        "benchmark.py",
+        "baseline.py",
+        "definition.json",
+        "workload.jsonl",
+    }
+    rows = (pkg / "workload.jsonl").read_text().splitlines()
+    assert len(rows) == len(s["WORKLOADS"]) and '"uuid":"t1-h5120"' in rows[0]
+    compile((pkg / "benchmark.py").read_text(), "benchmark.py", "exec")
+    compile((pkg / "baseline.py").read_text(), "baseline.py", "exec")
+    decl = new_task.write_declaration(s).read_text()
+    assert "platform: rocm" in decl and "setup(data, T, H)" in decl
+    assert new_task.register(s) and not new_task.register(s)
+    assert '"rmsnorm_qwen38_mi355x": ("rmsnorm_qwen38", 10, 50, "all"),' in adapter.read_text()

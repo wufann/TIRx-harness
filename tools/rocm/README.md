@@ -99,6 +99,30 @@ A day's queue: `run_queue.sh <jobid> queue.txt [--gpus 0-3]` runs the lines of `
 the previous run has finished, so the file can be extended meanwhile (done runs are listed
 in `queue.txt.done`).
 
+New task (inside the container, in the main TIRx-harness checkout):
+
+```bash
+python tools/rocm/e2e/new_task.py tools/rocm/e2e/task_specs/<name>.py   # write a spec first
+python tools/rocm/e2e/check_task.py <name>                              # must print "task OK"
+git add ... && git commit && git push                                   # init uses HEAD
+$D/run_agent.sh <jobid> <name> <run> --budget 90                        # on the login node
+```
+
+A spec (see `task_specs/rmsnorm_qwen38_mi355x.py`) names the axes, inputs (shape, dtype,
+initialization), outputs, workload rows, the PyTorch reference (`run`), optionally a
+production baseline (`prepare` / `run_prepared`, e.g. an aiter kernel), tolerances and the
+summary group axis. `new_task.py` writes the benchmark package, the task declaration
+(platform rocm, TIRx-lite, contract `setup(data, **axes) -> callable`) and the adapter
+registration. `check_task.py` runs the baseline against itself and four candidates through
+the official adapter: the reference (must pass) and zeros, stale outputs computed once in
+setup, and the reference plus 20x the tolerance (all must fail).
+
+Deliverable: finalize also writes `$CW/results/<run>/deliverable/` (+ `.tar.gz`, rebuilt by
+`tools/rocm/e2e/package.py <run> [--member M]`): the kernel (`solution/`), the task's scoring
+code at the run's harness commit (`bench/`), `run_standalone.py` (correctness gate and timing
+against the baseline, scored as the harness scores it, no harness checkout needed),
+`environment.json` (commits, image, versions) and a README with the contract and result.
+
 Interactive (when you want to watch or steer the agent):
 
 Prepare a ROCm run inside the container, then start the agent in it:

@@ -373,6 +373,14 @@ def finalize(run_dir: Path, repeat: int, compare: str | None, results: Path, all
         log(f"  {best[0]} repeat-call check: {'ok' if best[1]['repeatable'] else 'FAILED'}")
     summary["finalized_at"] = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime())
     archive(run_dir, out_dir)
+    if summary["best"]:
+        try:
+            import package  # sibling module (it imports this one)
+
+            package.build(run_dir, summary["best"], out_dir, summary)
+            summary["deliverable"] = str(out_dir / "deliverable.tar.gz")
+        except (Exception, SystemExit) as exc:  # packaging must not lose the summary
+            log(f"packaging failed: {exc}")
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=1))
     (out_dir / "summary.md").write_text(render(summary))
     append_index(results, summary)
@@ -446,6 +454,9 @@ def render(s: dict) -> str:
         f"- cost: {ss['cost_usd'] if ss['cost_usd'] is not None else 'n/a'} USD",
         "",
         f"Repeat-call check of the best candidate: {repeat_status(s)}.",
+        "",
+        f"Deliverable: {s.get('deliverable') or 'none'} (run_standalone.py re-runs it outside "
+        "the harness).",
         "",
         "Last message:",
         "",

@@ -72,6 +72,26 @@ mode of `prof_gemm.py`.
 
 ## Optimization runs (evolution)
 
+Unattended, end to end (one command on the crs login node):
+
+```bash
+$D/run_agent.sh <jobid> fp16_gemm_floor_mi355x fp16-e2e-3 --budget 120 --compare fp16-e2e-1
+tail -f $CW/logs/agent_fp16-e2e-3_*.log
+```
+
+`run_agent.sh` starts `agent_run.sh` detached in the container: `evolve init`, a baseline
+self-check (the agent does not start if the baseline fails), then Claude Code in print mode
+with `/goal` (deadline = now + budget, written into the goal; resumed with `--continue` up
+to `--continues` times while more than 15 minutes are left; killed 10 minutes after the
+deadline), then `tools/rocm/e2e/e2e.py finalize`: every frontier member and the `--compare`
+candidate measured `--repeat` times round-robin on an idle GPU, static ISA / rocmsim
+findings and inline-asm use, session statistics (messages, benchmarks, skills, cost), the
+run archived to `$CW/results/<name>/` (`summary.md`, `summary.json`, frontier, scratch,
+session transcripts, logs) and a row appended to `$CW/results/index.md`. `e2e.py finalize
+<run>` can be rerun by hand.
+
+Interactive (when you want to watch or steer the agent):
+
 Prepare a ROCm run inside the container, then start the agent in it:
 
 ```bash

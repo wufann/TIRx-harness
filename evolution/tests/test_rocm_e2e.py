@@ -1,0 +1,65 @@
+"""tools/rocm/e2e: parsing the official benchmark output and summarizing a run."""
+
+import sys
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[2] / "tools/rocm/e2e"))
+import e2e
+
+OUTPUT = """
+  speedup:  1.0035x
+  passed: 12/12
+  official geomean: 1.0219x (n=12)
+
+# Static ISA check (does not change the score; ...)
+isacheck: 3 kernel(s), 2 error(s), 1 to review
+      2 x [error] hazard: MFMA result read before it is written back (inline asm)
+
+# rocmsim check (does not change the score; ...)
+rocmsim: 1 launch(es) [('gemm_kernel', (16, 16, 1), (512, 1, 1), [(0, 0, 0)])], no findings
+rocmsim: 1 launch(es) [('k', (1, 1, 1), (64, 1, 1), [(0, 0, 0)])], INCOMPLETE: op; 1 error(s), 0 to review
+"""
+
+
+def test_parse_bench():
+    r = e2e.parse_bench(OUTPUT)
+    assert (r["passed"], r["total"], r["geomean"]) == (12, 12, 1.0219)
+    assert (r["isa_errors"], r["isa_review"]) == (2, 1)
+    assert (r["sim_errors"], r["sim_incomplete"], r["checks_run"]) == (1, 1, True)
+    assert e2e.parse_bench("TIMEOUT after 1200s")["passed"] is None
+
+
+def test_summary_and_render(tmp_path):
+    runs = [
+        e2e.parse_bench(OUTPUT.replace("1.0219", "1.0200")),
+        e2e.parse_bench(OUTPUT.replace("1.0219", "1.0300")),
+    ]
+    s = e2e.summarize(runs)
+    assert abs(s["geomean_median"] - 1.025) < 1e-9 and s["all_passed"]
+    summary = {
+        "run": "r1",
+        "task": "t",
+        "commit": "abc",
+        "finalized_at": "now",
+        "gpu": 7,
+        "members": {"m": {**s, "inline_asm": 0, "global_best": True, "mechanism": "x"}},
+        "compare": None,
+        "best": "m",
+        "session": {
+            "sessions": 1,
+            "first": "a",
+            "last": "b",
+            "assistant_messages": 3,
+            "tool_calls": 2,
+            "benchmarks": 1,
+            "skills": {},
+            "last_text": "done",
+            "cost_usd": None,
+        },
+    }
+    md = e2e.render(summary)
+    assert "| m **best** | 1.0250 |" in md
+    e2e.append_index(tmp_path, summary)
+    e2e.append_index(tmp_path, summary)
+    rows = (tmp_path / "index.md").read_text().splitlines()
+    assert len(rows) == 4 and "isa 2 / sim 1 / asm 0" in rows[-1]

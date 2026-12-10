@@ -117,6 +117,15 @@ registration. `check_task.py` runs the baseline against itself and four candidat
 the official adapter: the reference (must pass) and zeros, stale outputs computed once in
 setup, and the reference plus 20x the tolerance (all must fail).
 
+Building on earlier runs (`--prior`, default `auto`): after the self-check, `e2e.py prior`
+copies the frontiers of the best earlier runs of the same task (up to 3; finalized runs from
+`$CW/results/` with re-measured scores, others from `kda_flow_runs/` with the agent's own
+numbers) into `<workload>/prior/<run>/<member>/` with each run's `index.json`, writes
+`prior/PRIOR.md` (scores, mechanisms, documented dead ends), and the goal tells the agent to
+start from the strongest of them. The best prior member also becomes the default
+`--compare`. `--prior none` starts from scratch; `--prior RUN[,RUN]` picks runs. The summary
+records which runs a run was built on.
+
 Deliverable: finalize also writes `$CW/results/<run>/deliverable/` (+ `.tar.gz`, rebuilt by
 `tools/rocm/e2e/package.py <run> [--member M]`): the kernel (`solution/`), the task's scoring
 code at the run's harness commit (`bench/`), `run_standalone.py` (correctness gate and timing

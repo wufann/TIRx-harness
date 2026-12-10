@@ -9,6 +9,8 @@
 #   --continues  how often the agent is resumed when it stops with > 15 min left (default 3)
 #   --goal-file  goal text ({deadline} is replaced by HH:MM UTC); default: best speedup
 #   --gpus       GPUs this run may use (e.g. 0-3), for two runs side by side on one node
+#   --prior      earlier runs to build on: auto (default: the best 3 of the same task), none
+#                (start from scratch), or RUN[,RUN]; also the default --compare
 # Progress: tail -f $CW/logs/agent_<name>_*.log ; the run is in kda_flow_runs/<name>.
 source "$(dirname "$(readlink -f "$0")")/env.sh"
 # on the login node: the job must outlive the budget plus ~30 min of self-check and finalize

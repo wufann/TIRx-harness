@@ -124,3 +124,55 @@ def test_new_task_scaffold(tmp_path, monkeypatch):
     assert "platform: rocm" in decl and "setup(data, T, H)" in decl
     assert new_task.register(s) and not new_task.register(s)
     assert '"rmsnorm_qwen38_mi355x": ("rmsnorm_qwen38", 10, 50, "all"),' in adapter.read_text()
+
+
+def test_prior_runs_carried_over(tmp_path, monkeypatch):
+    import json
+
+    results, runs = tmp_path / "results", tmp_path / "runs"
+    monkeypatch.setattr(e2e, "RESULTS", results)
+    monkeypatch.setattr(e2e, "RUNS", runs)
+    # a finalized earlier run (re-measured) and an unfinalized one (agent-reported)
+    fr = results / "old1" / "frontier"
+    (fr / "m1").mkdir(parents=True)
+    (fr / "m1" / "solution.py").write_text("def setup(data, **axes): pass\n")
+    (fr / "index.json").write_text(
+        json.dumps(
+            {
+                "members": [{"name": "m1", "global_best": True, "mechanism": "row in registers"}],
+                "notes": "tried LDS staging: slower",
+            }
+        )
+    )
+    (results / "old1" / "summary.json").write_text(
+        json.dumps(
+            {
+                "task": "t",
+                "best": "m1",
+                "finalized_at": "d1",
+                "members": {"m1": {"geomean_median": 1.5, "groups_median": {}}},
+            }
+        )
+    )
+    old2 = runs / "old2"
+    fr2 = old2 / "worktree" / "candidates" / "t" / "frontier"
+    (fr2 / "m2").mkdir(parents=True)
+    (fr2 / "m2" / "solution.py").write_text("x = 1\n")
+    (fr2 / "index.json").write_text(
+        json.dumps({"members": [{"name": "m2", "global_best": True, "speedup": 1.2}]})
+    )
+    (old2 / "manifest.json").write_text(json.dumps({"task": "t", "workload_dir": "candidates/t"}))
+    new = runs / "new"
+    (new / "worktree" / "candidates" / "t").mkdir(parents=True)
+    (new / "manifest.json").write_text(json.dumps({"task": "t", "workload_dir": "candidates/t"}))
+
+    res = e2e.write_prior(new)
+    assert res["runs"] == ["old1", "old2"] and res["compare"] == "old1:m1"
+    prior = new / "worktree" / "candidates" / "t" / "prior"
+    assert (prior / "old1" / "m1" / "solution.py").exists()
+    assert (prior / "old2" / "index.json").exists()
+    text = (prior / "PRIOR.md").read_text()
+    assert "1.5000x (re-measured by finalize" in text and "1.2000x (reported by the agent" in text
+    assert "tried LDS staging: slower" in text and "row in registers" in text
+    assert e2e.write_prior(new, "none") == {}
+    assert e2e.write_prior(new, "old2")["runs"] == ["old2"]

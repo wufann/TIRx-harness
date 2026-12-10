@@ -323,6 +323,9 @@ def finalize(run_dir: Path, repeat: int, compare: str | None, results: Path, all
         "gpu": gpu,
         "members": {},
         "compare": None,
+        "prior": (run_dir / "prior.txt").read_text().strip()
+        if (run_dir / "prior.txt").exists()
+        else "",
     }
     cands = [(m["name"], f"frontier/{m['name']}", wl / "frontier" / m["name"], m) for m in members]
     tmp = None
@@ -399,6 +402,8 @@ def archive(run_dir: Path, out_dir: Path) -> None:
         "agent_stderr.log",
         "selfcheck.log",
         "agent_run.log",
+        "goal.txt",
+        "prior.txt",
     ):
         if (run_dir / name).exists():
             shutil.copy2(run_dir / name, out_dir / name)
@@ -431,6 +436,8 @@ def render(s: dict) -> str:
         "",
         f"Finalized {s['finalized_at']} (measured from {s.get('started_at', '?')}), "
         f"harness {str(s['commit'])[:9]}, GPU {s['gpu']}.",
+        "",
+        f"Built on earlier runs: {s.get('prior') or 'none (from scratch)'}.",
         "",
         "| candidate | geomean (median) | runs | passed | ISA errors | rocmsim errors "
         "| inline asm |",
@@ -514,6 +521,139 @@ def append_index(results: Path, s: dict) -> None:
 # ----------------------------------------------------------------------------- CLI
 
 
+# ----------------------------------------------------------------------------- prior runs
+
+PRIOR_FIELD_CHARS = 1500  # per free-text field of a frontier entry in PRIOR.md
+
+
+def _agent_score(member: dict):
+    for key in ("official_geomean_median", "official_geomean", "speedup", "aggregate_speedup"):
+        v = member.get(key)
+        if isinstance(v, (int, float)):
+            return float(v)
+    return None
+
+
+def prior_runs(task: str, exclude: str, only: list[str] | None = None) -> list[dict]:
+    """Earlier runs of ``task`` with a frontier: finalized ones from results/ (re-measured
+    scores) and others from kda_flow_runs/ (agent-reported scores), best first."""
+    found = {}
+    for summ in sorted(RESULTS.glob("*/summary.json")):
+        s = json.loads(summ.read_text())
+        run = summ.parent.name
+        fr = summ.parent / "frontier"
+        if s.get("task") != task or run == exclude or not (fr / "index.json").exists():
+            continue
+        best = s["members"].get(s.get("best") or "", {})
+        found[run] = {
+            "run": run,
+            "frontier": fr,
+            "score": best.get("geomean_median"),
+            "groups": best.get("groups_median", {}),
+            "remeasured": True,
+            "when": s.get("finalized_at", ""),
+            "summary": s,
+        }
+    for man in sorted(RUNS.glob("*/manifest.json")):
+        run = man.parent.name
+        if run in found or run == exclude:
+            continue
+        try:
+            m = json.loads(man.read_text())
+        except json.JSONDecodeError:
+            continue
+        fr = man.parent / "worktree" / m.get("workload_dir", "") / "frontier"
+        if m.get("task") != task or not (fr / "index.json").exists():
+            continue
+        members = json.loads((fr / "index.json").read_text()).get("members", [])
+        best = [x for x in members if x.get("global_best")] or members[:1]
+        found[run] = {
+            "run": run,
+            "frontier": fr,
+            "score": _agent_score(best[0]) if best else None,
+            "groups": {},
+            "remeasured": False,
+            "when": time.strftime("%Y-%m-%d", time.gmtime(man.stat().st_mtime)),
+            "summary": None,
+        }
+    runs = [r for r in found.values() if only is None or r["run"] in only]
+    return sorted(runs, key=lambda r: (r["score"] is None, -(r["score"] or 0)))
+
+
+def _clip(v) -> str:
+    text = v if isinstance(v, str) else json.dumps(v)
+    return text if len(text) <= PRIOR_FIELD_CHARS else text[:PRIOR_FIELD_CHARS] + " [...]"
+
+
+def write_prior(run_dir: Path, spec: str = "auto", k: int = 3) -> dict:
+    """Copy earlier runs' frontiers into <workload>/prior/ and write PRIOR.md there.
+
+    Returns {"note": sentence for the goal, "compare": RUN:MEMBER of the best prior, "runs": [...]}
+    (empty when there is nothing to carry over or ``spec`` is "none")."""
+    if spec == "none":
+        return {}
+    man = manifest(run_dir)
+    only = None if spec == "auto" else [x for x in spec.split(",") if x]
+    runs = prior_runs(man["task"], run_dir.name, only)[:k]
+    if not runs:
+        return {}
+    wl = run_dir / "worktree" / man["workload_dir"]
+    prior = wl / "prior"
+    shutil.rmtree(prior, ignore_errors=True)
+    lines = [
+        f"# Earlier runs of {man['task']}",
+        "",
+        "Frontiers of earlier optimization runs of this same task, best first. Each run's",
+        "frontier members are copied next to this file (`prior/<run>/<member>/`, with the run's",
+        "`index.json`); treat them as read-only references: copy one into `scratch/` to build",
+        "on it. They are scored by the same benchmark: run one with",
+        f"`... adapter.py {man['workload_dir']} prior/<run>/<member>`.",
+        "",
+        "Start from the strongest of them rather than from scratch, do not re-try the dead ends",
+        "they document unless you have a new reason, and say in your frontier entries which",
+        "prior member each of yours builds on.",
+        "",
+    ]
+    compare = None
+    for r in runs:
+        dst = prior / r["run"]
+        dst.mkdir(parents=True, exist_ok=True)
+        shutil.copy2(r["frontier"] / "index.json", dst / "index.json")
+        index = json.loads((r["frontier"] / "index.json").read_text())
+        how = "re-measured by finalize" if r["remeasured"] else "reported by the agent"
+        score = "?" if r["score"] is None else f"{r['score']:.4f}x"
+        groups = ", ".join(f"{g} {v:.4f}" for g, v in sorted(r["groups"].items(), key=group_key))
+        lines += [
+            f"## {r['run']} ({r['when']}): best {score} ({how}{'; ' + groups if groups else ''})",
+            "",
+        ]
+        for key, val in index.items():
+            if key not in ("members", "workload", "metric"):
+                lines += [f"- {key}: {_clip(val)}"]
+        for m in index.get("members", []):
+            name = m.get("name", "?")
+            if (r["frontier"] / name / "solution.py").exists():
+                copy_tree(r["frontier"] / name, dst / name)
+            tag = " **(global best)**" if m.get("global_best") else ""
+            lines += ["", f"### {name}{tag}", ""]
+            for key, val in m.items():
+                if key in ("name", "path", "global_best"):
+                    continue
+                lines.append(f"- {key}: {_clip(val)}")
+            if m.get("global_best") and compare is None:
+                compare = f"{r['run']}:{name}"
+        lines.append("")
+    (prior / "PRIOR.md").write_text("\n".join(lines))
+    best = runs[0]
+    note = (
+        f"Earlier runs of this task left their frontiers in {man['workload_dir']}/prior/ "
+        f"(summary in prior/PRIOR.md; best so far {best['run']} at "
+        f"{'?' if best['score'] is None else format(best['score'], '.4f')}x): start from the "
+        "strongest of them instead of from scratch and keep improving past it."
+    )
+    return {"note": note, "compare": compare, "runs": [r["run"] for r in runs]}
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -530,11 +670,21 @@ def main(argv=None) -> int:
     fz.add_argument("--results", type=Path, default=RESULTS)
     for sp in (sc, fz):
         sp.add_argument("--gpus", default=None, help="GPU indices to use, e.g. 0-3 or 4,5")
+    pr = sub.add_parser("prior", help="carry earlier runs' frontiers into a run")
+    pr.add_argument("run_dir", type=Path)
+    pr.add_argument("--from", dest="source", default="auto", help="auto | none | RUN[,RUN]")
+    pr.add_argument("--k", type=int, default=3, help="at most this many earlier runs")
     a = p.parse_args(argv)
     if a.cmd == "pick-gpu":
         print(pick_gpu(allowed=gpu_set(a.gpus)))
         return 0
     run_dir = a.run_dir if a.run_dir.is_absolute() or a.run_dir.exists() else RUNS / a.run_dir
+    if a.cmd == "prior":
+        res = write_prior(run_dir, a.source, a.k)
+        print(f"NOTE: {res.get('note', '')}")
+        print(f"COMPARE: {res.get('compare') or ''}")
+        print(f"RUNS: {','.join(res.get('runs', []))}")
+        return 0
     if a.cmd == "selfcheck":
         return 0 if selfcheck(run_dir, gpu_set(a.gpus)) else 1
     finalize(run_dir, a.repeat, a.compare, a.results, gpu_set(a.gpus))

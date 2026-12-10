@@ -2,7 +2,7 @@
 # Runs INSIDE the dev container (started detached by run_agent.sh): one unattended run.
 source "$(dirname "$(readlink -f "$0")")/container_env.sh"
 task=$1; name=$2; shift 2
-budget=120; compare=; continues=3; goal_file=; repeat=2; gpus=
+budget=120; compare=; continues=3; goal_file=; repeat=2; gpus=; prior=auto
 while [ $# -gt 0 ]; do
   case $1 in
     --budget) budget=$2; shift 2 ;;
@@ -11,6 +11,7 @@ while [ $# -gt 0 ]; do
     --goal-file) goal_file=$2; shift 2 ;;
     --repeat) repeat=$2; shift 2 ;;
     --gpus) gpus=$2; shift 2 ;;
+    --prior) prior=$2; shift 2 ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done
@@ -30,6 +31,20 @@ if [ -n "$goal_file" ]; then
   goal=$(sed "s/{deadline}/$dl/g" "$goal_file")
 else
   goal="Read ../PROMPT.md and reach the highest official geomean speedup over the task's baseline that you can, with every correctness check passing, writing the kernels in TIRx-lite (txl.rocm entry, txl.amdgcn instructions). Keep improving until the deadline: check \`date -u\`; stop by $dl UTC."
+fi
+# carry earlier runs of the task over (their frontiers + notes in <workload>/prior/)
+if [ "$prior" != none ]; then
+  out=$($E2E prior "$R" --from "$prior")
+  note=$(sed -n 's/^NOTE: //p' <<< "$out"); best=$(sed -n 's/^COMPARE: //p' <<< "$out")
+  runs=$(sed -n 's/^RUNS: //p' <<< "$out")
+  if [ -n "$runs" ]; then
+    goal="$goal $note"
+    echo "$runs" > "$R/prior.txt"
+    [ -z "$compare" ] && compare=$best
+    step "prior runs carried over: $runs (compare: ${compare:-none})"
+  else
+    step "no earlier run of $task to carry over"
+  fi
 fi
 if [ -n "$gpus" ]; then
   goal="$goal This node is shared with another run: use only GPUs $gpus (rocm-smi indices) for every benchmark, test and profile, and pick an idle one among them."

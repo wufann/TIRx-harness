@@ -127,6 +127,15 @@ start from the strongest of them. The best prior member also becomes the default
 `--compare`. `--prior none` starts from scratch; `--prior RUN[,RUN]` picks runs. The summary
 records which runs a run was built on.
 
+Library check: finalize also runs `tools/rocm/e2e/lib_check.py` on every candidate. It
+records the TIRx kernels the candidate compiles, profiles three timed calls on the first and
+last row (torch.profiler) and lists every other GPU kernel: library kernels (hipBLASLt /
+rocBLAS `Cijk_*`, CK, Triton, aiter, ...) and timed calls without any of the candidate's own
+kernels are errors, other foreign kernels and copies are to review; a static scan of the
+sources adds library imports and PyTorch compute calls. A candidate with library errors
+cannot be the run's best. `runs.sh [--all]` (login node) lists the active e2e runs with their
+state, deadline, resumes and latest frontier commit or result.
+
 Deliverable: finalize also writes `$CW/results/<run>/deliverable/` (+ `.tar.gz`, rebuilt by
 `tools/rocm/e2e/package.py <run> [--member M]`): the kernel (`solution/`), the task's scoring
 code at the run's harness commit (`bench/`), `run_standalone.py` (correctness gate and timing

@@ -165,6 +165,40 @@ def bench(run_dir: Path, candidate: str | None, gpu: int, log_path: Path, **env_
     return parse_bench(text)
 
 
+def lib_check(run_dir: Path, candidate: str, gpu: int, log_path: Path) -> dict:
+    """Foreign (library / torch) GPU kernels in the candidate's timed calls (lib_check.py)."""
+    man = manifest(run_dir)
+    cmd = [
+        man["python"],
+        str(Path(__file__).resolve().parent / "lib_check.py"),
+        man["workload_dir"],
+        candidate,
+    ]
+    env = dict(os.environ, HIP_VISIBLE_DEVICES=str(gpu))
+    try:
+        out = subprocess.run(
+            cmd,
+            cwd=run_dir / "worktree",
+            env=env,
+            capture_output=True,
+            text=True,
+            timeout=BENCH_TIMEOUT,
+        )
+        text = out.stdout + out.stderr
+    except subprocess.TimeoutExpired:
+        text = "TIMEOUT"
+    with open(log_path, "a") as f:
+        f.write(f"\n===== lib_check {candidate} on GPU {gpu} =====\n{text}")
+    for line in reversed(text.splitlines()):
+        if line.startswith("{") and '"foreign"' in line:
+            return json.loads(line)
+    return {
+        "failed": text.strip().splitlines()[-1:] or ["no output"],
+        "errors": None,
+        "review": None,
+    }
+
+
 def selfcheck(run_dir: Path, allowed=None) -> bool:
     gpu = pick_gpu(allowed=allowed)
     res = bench(run_dir, None, gpu, run_dir / "selfcheck.log")
@@ -350,6 +384,11 @@ def finalize(run_dir: Path, repeat: int, compare: str | None, results: Path, all
         for name, rel, path, meta in cands:
             s = summarize(runs[name])
             s["inline_asm"] = inline_asm_count(path)
+            s["lib"] = lib_check(run_dir, rel, gpu, measure_log)
+            log(
+                f"  {name} library check: {s['lib'].get('errors')} error(s), "
+                f"{s['lib'].get('review')} to review"
+            )
             if meta is None:
                 summary["compare"] = {"name": name, **s}
             else:
@@ -362,7 +401,11 @@ def finalize(run_dir: Path, repeat: int, compare: str | None, results: Path, all
     summary["session"] = session_stats(run_dir)
     best = max(
         summary["members"].items(),
-        key=lambda kv: (kv[1]["all_passed"], kv[1]["geomean_median"] or 0),
+        # a candidate computing with library kernels cannot be the best
+        key=lambda kv: (
+            kv[1]["all_passed"] and not (kv[1].get("lib") or {}).get("errors"),
+            kv[1]["geomean_median"] or 0,
+        ),
         default=None,
     )
     summary["best"] = best[0] if best else None
@@ -440,8 +483,8 @@ def render(s: dict) -> str:
         f"Built on earlier runs: {s.get('prior') or 'none (from scratch)'}.",
         "",
         "| candidate | geomean (median) | runs | passed | ISA errors | rocmsim errors "
-        "| inline asm |",
-        "| --- | --- | --- | --- | --- | --- | --- |",
+        "| inline asm | foreign kernels |",
+        "| --- | --- | --- | --- | --- | --- | --- | --- |",
     ]
     rows = list(s["members"].items())
     if s["compare"]:
@@ -457,7 +500,8 @@ def render(s: dict) -> str:
         lines.append(
             f"| {name}{tag} | {fmt(m['geomean_median'])} | {runs} | "
             f"{m['passed']}/{m['total']} | {m['isa_errors']} | {m['sim_errors']}"
-            f"{' (+incomplete)' if m['sim_incomplete'] else ''} | {m['inline_asm']} |"
+            f"{' (+incomplete)' if m['sim_incomplete'] else ''} | {m['inline_asm']} | "
+            f"{lib_cell(m.get('lib'))} |"
         )
     lines += [
         "",
@@ -469,6 +513,10 @@ def render(s: dict) -> str:
         f"- cost: {ss['cost_usd'] if ss['cost_usd'] is not None else 'n/a'} USD",
         "",
         f"Repeat-call check of the best candidate: {repeat_status(s)}.",
+        "",
+        "Foreign kernels / library use in the timed calls (lib_check):",
+        "",
+        *(lib_details(s) or ["- none: every kernel in the timed calls is the candidate's own"]),
         "",
         f"Deliverable: {s.get('deliverable') or 'none'} (run_standalone.py re-runs it outside "
         "the harness).",
@@ -482,6 +530,32 @@ def render(s: dict) -> str:
         if m.get("mechanism"):
             lines += [f"**{name}**: {m['mechanism'][:1500]}", ""]
     return "\n".join(lines)
+
+
+def lib_cell(lib: dict | None) -> str:
+    if not lib:
+        return "not run"
+    if lib.get("errors") is None:
+        return "check failed"
+    return (
+        "none"
+        if not (lib["errors"] or lib["review"])
+        else (f"{lib['errors']} error / {lib['review']} review")
+    )
+
+
+def lib_details(s: dict) -> list[str]:
+    out = []
+    for name, m in list(s["members"].items()) + (
+        [(s["compare"]["name"], s["compare"])] if s.get("compare") else []
+    ):
+        lib = m.get("lib") or {}
+        items = [f"{f['severity']}: {f['name']} x{f['count']}" for f in lib.get("foreign", [])]
+        items += [f"static: {x}" for x in lib.get("static", [])]
+        items += [f"check failed: {x}" for x in lib.get("failed", [])]
+        if items:
+            out += [f"- {name}:"] + [f"  - {x}" for x in items[:12]]
+    return out
 
 
 def repeat_status(s: dict) -> str:
@@ -510,6 +584,11 @@ def append_index(results: Path, s: dict) -> None:
     )
     if b is not None and b.get("repeatable") is False:
         checks += ", NOT repeatable"
+    lib = (b or {}).get("lib") or {}
+    if lib.get("errors"):
+        checks += ", LIBRARY KERNELS"
+    elif lib.get("review"):
+        checks += f", {lib['review']} foreign to review"
     with open(index, "a") as f:
         f.write(
             f"| {s['run']} | {s['task']} | {s['finalized_at']} | {s['best'] or '-'} | "
@@ -701,6 +780,70 @@ def write_prior(
     return {"note": note, "compare": compare, "runs": [r["run"] for r in runs]}
 
 
+# ----------------------------------------------------------------------------- status
+
+
+def run_status(run_dir: Path) -> dict:
+    """State of an e2e run from its agent_run.log, frontier history and results."""
+    text = (run_dir / "agent_run.log").read_text(errors="ignore")
+    st = {
+        "run": run_dir.name,
+        "task": "",
+        "state": "starting",
+        "deadline": "",
+        "resumes": 0,
+        "last_commit": "",
+        "result": "",
+    }
+    with_manifest = run_dir / "manifest.json"
+    if with_manifest.exists():
+        st["task"] = json.loads(with_manifest.read_text()).get("task", "")
+    m = re.search(r"deadline (\d\d:\d\d) UTC", text)
+    st["deadline"] = m.group(1) if m else ""
+    st["resumes"] = len(re.findall(r": resume \d+/\d+", text))
+    if "finished; summary" in text:
+        st["state"] = "done"
+    elif "stopped by user" in text:
+        st["state"] = "paused"
+    elif "self-check failed" in text or "init failed" in text:
+        st["state"] = "failed"
+    elif "finalize " in text:
+        st["state"] = "finalizing"
+    elif "agent start" in text:
+        st["state"] = "running"
+    work = run_dir / "worktree"
+    if work.exists():
+        out = subprocess.run(
+            ["git", "log", "-1", "--format=%ad %s", "--date=format:%H:%M"],
+            cwd=work,
+            capture_output=True,
+            text=True,
+        ).stdout.strip()
+        st["last_commit"] = out
+    summ = RESULTS / run_dir.name / "summary.json"
+    if summ.exists():
+        s = json.loads(summ.read_text())
+        b = s["members"].get(s.get("best") or "")
+        if b:
+            st["result"] = f"{s['best']} {fmt(b['geomean_median'])}"
+    return st
+
+
+def status(show_all: bool) -> None:
+    rows = [
+        run_status(p.parent)
+        for p in sorted(RUNS.glob("*/agent_run.log"), key=lambda p: p.stat().st_mtime)
+    ]
+    if not show_all:
+        rows = [r for r in rows if r["state"] in ("starting", "running", "finalizing")] or rows[-5:]
+    print(f"{time.strftime('%H:%M', time.gmtime())} UTC")
+    for r in rows:
+        print(
+            f"{r['run']:18s} {r['state']:10s} deadline {r['deadline'] or '-':5s} "
+            f"resumes {r['resumes']}  {r['task'][:30]:30s}  {r['result'] or r['last_commit'][:90]}"
+        )
+
+
 def main(argv=None) -> int:
     p = argparse.ArgumentParser(
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
@@ -717,6 +860,8 @@ def main(argv=None) -> int:
     fz.add_argument("--results", type=Path, default=RESULTS)
     for sp in (sc, fz):
         sp.add_argument("--gpus", default=None, help="GPU indices to use, e.g. 0-3 or 4,5")
+    stp = sub.add_parser("status", help="state of the e2e runs (active ones by default)")
+    stp.add_argument("--all", action="store_true")
     pr = sub.add_parser("prior", help="carry earlier runs' frontiers into a run")
     pr.add_argument("run_dir", type=Path)
     pr.add_argument("--from", dest="source", default="auto", help="auto | none | RUN[,RUN]")
@@ -724,6 +869,9 @@ def main(argv=None) -> int:
     pr.add_argument("--no-measure", action="store_true", help="rank by recorded scores")
     pr.add_argument("--gpus", default=None)
     a = p.parse_args(argv)
+    if a.cmd == "status":
+        status(a.all)
+        return 0
     if a.cmd == "pick-gpu":
         print(pick_gpu(allowed=gpu_set(a.gpus)))
         return 0

@@ -62,6 +62,24 @@ workgroups sharing an L2 share A rows and B columns. Same-run A/B against the la
 90 -> 96 / 92 -> 97, 2048x11008x4096 82 -> 85 / 78 -> 82, 8192x4096x2048 87 -> 90; neutral
 on 8192^3 and 4096^3; `group_m=16` is worse.
 
+## txl_bf16_gemm_rowsplit.py — BF16 GEMM, 4 waves, region-refilled ring
+
+`make_bf16_gemm_rowsplit(M, N, K, prio=1, group_m=4)`: 256x256x64 tiles, 4 waves x 128x128
+(AGPR accumulators), a two-slot `LdsRing` whose slots have two regions: `a` = B tile + the
+first 64 A rows of each wave row, `b` = the other A rows, each its own allocation. A stage
+is computed in two halves by A rows; barrier Y_k (before half a) frees region a of stage k,
+barrier X_k (before half b) frees region b, and each region of stage k + 2 is issued right
+after the barrier that frees it: 1.5 stages of DMA lookahead instead of 1. Fragments are
+read one half ahead between the current half's MFMAs (two register sets each for A and B;
+both substeps of an accumulator back to back).
+
+Against the ping-pong kernel on full-grid shapes (MI355X, % of hipBLASLt, warm / cold):
+8192^3 96 -> 100 / 96 -> 100, 4096^3 102 -> 102 / 100 -> 104, 4096x4096x11008
+96 -> 98 / 93 -> 98, 4096x11008x4096 95 -> 99 / 96 -> 100, 8192x2048x4096 94 -> 95 /
+97 -> 102, 2048x8192x8192 97 -> 98 / 99 -> 103. 4 waves of 128x128 read 1/3 less LDS per
+flop than 8 of 128x64, and the longer lookahead covers what the second wave per SIMD
+covered in ping-pong.
+
 ## txl_mxfp4_gemm_pingpong.py — MXFP4 GEMM, 8-wave ping-pong
 
 `make_mxfp4_gemm_pingpong(M, N, K, BM=256, BN=256, prio=1, per_group=False)` (tiles 256x256
@@ -131,21 +149,24 @@ transforms (fine for weights; activation scales must be handled inside the timed
 `--tune [--kind bf16|mxfp4] [--cold]` measures every candidate on a shape list (warm, or
 each call after a 512 MB read flush) and writes a JSON table; `heuristic(M, N, K)` /
 `mxfp4_heuristic` are the rules distilled from it. BF16 candidates: the TVMScript variants
-above and the ping-pong kernel as `pp{BM}x{BN}k{BK}`; MXFP4: `w4` (4-wave), `pp256`,
-`pp128`.
+above, the ping-pong kernel as `pp{BM}x{BN}k{BK}` and the region-refill kernel as
+`rs256x256k64`; MXFP4: `w4` (4-wave), `pp256`, `pp128`.
 
-- BF16 (25 shapes, MI355X): the rule picks the best candidate on all 25, warm and cold.
-  It models each ping-pong tile's time as waves of tiles over the 256 CUs x tile area /
-  the tile's full-GPU efficiency (256x256 1.0, 256x192 0.88, 128x256 0.87, 128x128 0.78),
-  and takes a smaller tile only if it is modelled at least 10% faster (a partly filled wave
-  of big tiles runs faster than its full-GPU efficiency). In effect: 256x256 when its tiles
-  fill the CUs (4-18% over `w4e_prio_bf16_agpr`); 256x192 when 256x256 would leave a mostly
-  empty last wave (2048x11008x4096, N = 5504 / 3072 shapes); else 128x256 (5-28% over the
-  best `t128_*`); else 128x128 (5-15%). Every best candidate was a ping-pong tile.
+- BF16 (25 shapes, MI355X): the rule picks the best candidate, or one within 1% of it, on
+  24 of 25 shapes warm and cold. It models each ping-pong tile's time as waves of tiles over
+  the 256 CUs x tile area / the tile's full-GPU efficiency (256x256 1.0, 256x192 0.88,
+  128x256 0.87, 128x128 0.78) and takes a smaller tile only if it is modelled at least 10%
+  faster (a partly filled wave of big tiles runs faster than its full-GPU efficiency). In
+  effect: 256x256 when its tiles fill the CUs, run on the 4-wave region-refill kernel
+  (`rs256x256k64`; 4-18% over `w4e_prio_bf16_agpr`, up to 6% over ping-pong, 4% behind it
+  on 8192x2048x4096); 256x192 ping-pong when 256x256 would leave a mostly empty last wave
+  (2048x11008x4096, N = 5504 / 3072 shapes); else 128x256 ping-pong (5-28% over the best
+  `t128_*`); else 128x128 ping-pong (5-15%).
 - MXFP4 (15 shapes, warm): `pp256` if 256x256 tiles cover the CUs (5-9% over `w4`), else
   `pp128` (1.2-2.0x over `w4`); best on all 15.
-- Still behind hipBLASLt (warm): narrow-N full grids (8192x2048x4096 ~87%, 8192x4096x2048
-  ~90%) and 2048x11008x4096 (~88-96% depending on the run).
+- Against hipBLASLt (warm, the rule's pick): 8192^3 100%, 4096^3 104%, 4096x4096x11008
+  99%; still behind on 3072x4096x4096 81% (0.75 wave), 2048x11008x4096 / 2048x5504x4096
+  86-87%, 8192x2048x4096 91%, 8192x3072x4096 92%, 8192x4096x2048 94%.
 
 ## common.py
 

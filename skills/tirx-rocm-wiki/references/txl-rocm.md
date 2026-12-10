@@ -5,7 +5,9 @@ The authoring language for ROCm tasks. Full guide: the "ROCm (gfx950)" section o
 (`python -c "import tirx_kernels.tirx_lite as t, os; print(os.path.dirname(t.__file__))"`).
 Canonical kernels: `tirx_kernels/rocm/txl_bf16_gemm.py`, `txl_mxfp4_gemm.py` (bit-identical
 and as fast as their TVMScript counterparts); `txl_bf16_gemm_pingpong.py` / `txl_mxfp4_gemm_pingpong.py`
-are the same GEMMs on the 8-wave `PingPong` schedule (faster, see kernels.md).
+are the same GEMMs on the 8-wave `PingPong` schedule; `txl_bf16_gemm_rowsplit.py` uses an
+`LdsRing` with regions for 1.5 stages of DMA lookahead (the fastest on full grids, see
+kernels.md).
 
 ## Skeleton
 

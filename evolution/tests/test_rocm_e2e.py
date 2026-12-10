@@ -38,6 +38,30 @@ def test_groups_and_gpu_sets():
     assert e2e.gpu_set(None) is None
 
 
+MULTI = """OP: mla
+workloads: 2
+[001/002] official:mla-decode-h8-bf16-hnd axes={}
+Summary
+  passed: 2/2
+  official geomean: 1.4000x (n=2)
+  by num_heads:
+    8: geo=1.4000x n=2
+OP: mla
+workloads: 1
+[001/001] official:mla-decode-h8-fp8-hnd axes={}
+Summary
+  passed: 0/1
+  official geomean: 1.6000x (n=1)
+"""
+
+
+def test_multi_block_output():
+    r = e2e.parse_bench(MULTI)
+    assert (r["passed"], r["total"]) == (2, 3)
+    assert r["groups"] == {"bf16": 1.4, "fp8": 1.6}
+    assert abs(r["geomean"] - (1.4 * 1.6) ** 0.5) < 1e-9
+
+
 def test_summary_and_render(tmp_path):
     runs = [
         e2e.parse_bench(OUTPUT.replace("1.0219", "1.0200")),

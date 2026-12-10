@@ -94,6 +94,11 @@ Two runs can share a node with `--gpus 0-3` / `--gpus 4-7` (the goal tells the a
 GPUs are its own; self-check and finalize stay on them). On the login node `run_agent.sh`
 refuses to start when the job has less than budget + 30 min left.
 
+A day's queue: `run_queue.sh <jobid> queue.txt [--gpus 0-3]` runs the lines of `queue.txt`
+("<task> <name> [run_agent options]", `#` comments) one after another; lines are read when
+the previous run has finished, so the file can be extended meanwhile (done runs are listed
+in `queue.txt.done`).
+
 Interactive (when you want to watch or steer the agent):
 
 Prepare a ROCm run inside the container, then start the agent in it:

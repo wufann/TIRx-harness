@@ -17,6 +17,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import math
 import os
 import re
 import shutil
@@ -114,6 +115,23 @@ def parse_bench(text: str) -> dict:
     # per-group geomeans: "  by <axis>:" then "    <value>: geo=1.23x n=4"
     for value, geo in re.findall(r"^\s+(\S+): geo=([\d.]+)x n=\d+", text, re.M):
         res["groups"][value] = float(geo)
+    # tasks that score several row sets (e.g. mla: bf16 rows, then fp8 rows) print one
+    # "OP: ... Summary" block per set: sum the counts, report each block, overall = geomean
+    blocks = re.split(r"^OP: ", text, flags=re.M)[1:]
+    if len(blocks) > 1:
+        res["groups"], tot, ok, logs = {}, 0, 0, []
+        for i, b in enumerate(blocks):
+            label = re.search(r"\[0*1/\d+\] \S*?-(bf16|fp16|fp8|fp4|mxfp4|f32)\b", b)
+            label = label.group(1) if label else f"set{i + 1}"
+            p = re.findall(r"passed:\s*(\d+)/(\d+)", b)
+            g = re.findall(r"official geomean:\s*([\d.]+)x", b)
+            if p:
+                ok, tot = ok + int(p[-1][0]), tot + int(p[-1][1])
+            if g:
+                res["groups"][label] = float(g[-1])
+                logs.append(math.log(float(g[-1])))
+        res["passed"], res["total"] = ok, tot
+        res["geomean"] = math.exp(sum(logs) / len(logs)) if logs else None
     for e, r in re.findall(r"isacheck: \d+ kernel\(s\), (\d+) error\(s\), (\d+) to review", text):
         res["isa_errors"] += int(e)
         res["isa_review"] += int(r)

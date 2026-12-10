@@ -29,6 +29,15 @@ def test_parse_bench():
     assert e2e.parse_bench("TIMEOUT after 1200s")["passed"] is None
 
 
+def test_groups_and_gpu_sets():
+    text = "  geomean speedup: 1.20x\n  by dtype:\n    bf16: geo=1.4600x n=48\n    fp8: geo=1.5000x n=46\n"
+    r = e2e.parse_bench(text)
+    assert r["geomean"] == 1.2 and r["groups"] == {"bf16": 1.46, "fp8": 1.5}
+    assert e2e.summarize([r, r])["groups_median"] == {"bf16": 1.46, "fp8": 1.5}
+    assert e2e.gpu_set("0-3") == [0, 1, 2, 3] and e2e.gpu_set("4,6-7") == [4, 6, 7]
+    assert e2e.gpu_set(None) is None
+
+
 def test_summary_and_render(tmp_path):
     runs = [
         e2e.parse_bench(OUTPUT.replace("1.0219", "1.0200")),

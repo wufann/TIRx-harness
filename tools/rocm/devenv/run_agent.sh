@@ -8,8 +8,22 @@
 #   --compare    a previous run's candidate measured side by side at finalize
 #   --continues  how often the agent is resumed when it stops with > 15 min left (default 3)
 #   --goal-file  goal text ({deadline} is replaced by HH:MM UTC); default: best speedup
+#   --gpus       GPUs this run may use (e.g. 0-3), for two runs side by side on one node
 # Progress: tail -f $CW/logs/agent_<name>_*.log ; the run is in kda_flow_runs/<name>.
 source "$(dirname "$(readlink -f "$0")")/env.sh"
+# on the login node: the job must outlive the budget plus ~30 min of self-check and finalize
+if ! on_compute_node && [[ "$1" =~ ^[0-9]+$ ]] && command -v squeue >/dev/null; then
+  left=$(squeue -h -j "$1" -o %L 2>/dev/null)
+  budget=120; prev=
+  for a in "$@"; do [ "$prev" = --budget ] && budget=$a; prev=$a; done
+  if [[ "$left" =~ ^(([0-9]+)-)?(([0-9]+):)?([0-9]+):([0-9]+)$ ]]; then
+    mins=$(( ${BASH_REMATCH[2]:-0} * 1440 + ${BASH_REMATCH[4]:-0} * 60 + ${BASH_REMATCH[5]} ))
+    if [ "$mins" -lt $(( budget + 30 )) ]; then
+      echo "job $1 has $mins min left; a $budget min run needs $(( budget + 30 )) (extend the job or lower --budget)" >&2
+      exit 1
+    fi
+  fi
+fi
 reexec_on_node "$(readlink -f "$0")" "$@"
 is_job_arg "$1" && shift
 task=$1; name=$2; shift 2 || true

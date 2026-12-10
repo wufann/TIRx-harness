@@ -88,7 +88,11 @@ candidate measured `--repeat` times round-robin on an idle GPU, static ISA / roc
 findings and inline-asm use, session statistics (messages, benchmarks, skills, cost), the
 run archived to `$CW/results/<name>/` (`summary.md`, `summary.json`, frontier, scratch,
 session transcripts, logs) and a row appended to `$CW/results/index.md`. `e2e.py finalize
-<run>` can be rerun by hand.
+<run>` can be rerun by hand. The best candidate also goes through one benchmark run with
+`BENCH_REQUIRE_REPEATABLE_OUTPUTS=1` (consecutive calls must give bit-identical outputs).
+Two runs can share a node with `--gpus 0-3` / `--gpus 4-7` (the goal tells the agent which
+GPUs are its own; self-check and finalize stay on them). On the login node `run_agent.sh`
+refuses to start when the job has less than budget + 30 min left.
 
 Interactive (when you want to watch or steer the agent):
 

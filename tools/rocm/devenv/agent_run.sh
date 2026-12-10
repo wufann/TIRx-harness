@@ -2,7 +2,7 @@
 # Runs INSIDE the dev container (started detached by run_agent.sh): one unattended run.
 source "$(dirname "$(readlink -f "$0")")/container_env.sh"
 task=$1; name=$2; shift 2
-budget=120; compare=; continues=3; goal_file=; repeat=2
+budget=120; compare=; continues=3; goal_file=; repeat=2; gpus=
 while [ $# -gt 0 ]; do
   case $1 in
     --budget) budget=$2; shift 2 ;;
@@ -10,6 +10,7 @@ while [ $# -gt 0 ]; do
     --continues) continues=$2; shift 2 ;;
     --goal-file) goal_file=$2; shift 2 ;;
     --repeat) repeat=$2; shift 2 ;;
+    --gpus) gpus=$2; shift 2 ;;
     *) echo "unknown option $1" >&2; exit 2 ;;
   esac
 done
@@ -21,7 +22,7 @@ step() { echo "[agent_run $(date -u +%H:%M:%S)] $*"; }
 step "init $task -> $name (harness $(git -C "$H" rev-parse --short HEAD))"
 (cd "$H" && python -m evolution.cli init --task "$task" --name "$name") || { step "init failed"; exit 1; }
 exec > >(tee -a "$R/agent_run.log") 2>&1  # keep a copy with the run (archived by finalize)
-$E2E selfcheck "$R" || { step "baseline self-check failed; not starting the agent"; exit 1; }
+$E2E selfcheck "$R" ${gpus:+--gpus "$gpus"} || { step "baseline self-check failed; not starting the agent"; exit 1; }
 
 deadline=$(( $(date +%s) + budget * 60 ))
 dl=$(date -u -d "@$deadline" +%H:%M)
@@ -29,6 +30,9 @@ if [ -n "$goal_file" ]; then
   goal=$(sed "s/{deadline}/$dl/g" "$goal_file")
 else
   goal="Read ../PROMPT.md and reach the highest official geomean speedup over the task's baseline that you can, with every correctness check passing, writing the kernels in TIRx-lite (txl.rocm entry, txl.amdgcn instructions). Keep improving until the deadline: check \`date -u\`; stop by $dl UTC."
+fi
+if [ -n "$gpus" ]; then
+  goal="$goal This node is shared with another run: use only GPUs $gpus (rocm-smi indices) for every benchmark, test and profile, and pick an idle one among them."
 fi
 echo "$goal" > "$R/goal.txt"
 
@@ -51,5 +55,5 @@ done
 step "agent done"
 
 cd "$CW"
-$E2E finalize "$R" --repeat "$repeat" ${compare:+--compare "$compare"}
+$E2E finalize "$R" --repeat "$repeat" ${compare:+--compare "$compare"} ${gpus:+--gpus "$gpus"}
 step "finished; summary: $CW/results/$name/summary.md"

@@ -58,10 +58,23 @@ def gpu_usage() -> dict[int, tuple[int, int]]:
     return {g: (use[g], mem.get(g, 0)) for g in use}
 
 
-def pick_gpu(exclude=()) -> int:
+def gpu_set(spec: str | None) -> list[int] | None:
+    """``"0-3"`` / ``"4,5,6,7"`` -> GPU indices (None: any)."""
+    if not spec:
+        return None
+    out = []
+    for part in spec.split(","):
+        lo, _, hi = part.partition("-")
+        out += list(range(int(lo), int(hi or lo) + 1))
+    return out
+
+
+def pick_gpu(exclude=(), allowed: list[int] | None = None) -> int:
     for _ in range(30):
         idle = [
-            g for g, (u, m) in sorted(gpu_usage().items()) if u == 0 and m < 5 and g not in exclude
+            g
+            for g, (u, m) in sorted(gpu_usage().items())
+            if u == 0 and m < 5 and g not in exclude and (allowed is None or g in allowed)
         ]
         if idle:
             return idle[-1]  # agents tend to start from GPU 0; measure from the other end
@@ -82,6 +95,7 @@ def parse_bench(text: str) -> dict:
         "passed": None,
         "total": None,
         "geomean": None,
+        "groups": {},
         "isa_errors": 0,
         "isa_review": 0,
         "sim_errors": 0,
@@ -92,9 +106,14 @@ def parse_bench(text: str) -> dict:
     m = re.findall(r"passed:\s*(\d+)/(\d+)", text)
     if m:
         res["passed"], res["total"] = int(m[-1][0]), int(m[-1][1])
-    m = re.findall(r"official geomean:\s*([\d.]+)x", text)
+    m = re.findall(r"official geomean:\s*([\d.]+)x", text) or re.findall(
+        r"geomean speedup:\s*([\d.]+)x", text
+    )
     if m:
         res["geomean"] = float(m[-1])
+    # per-group geomeans: "  by <axis>:" then "    <value>: geo=1.23x n=4"
+    for value, geo in re.findall(r"^\s+(\S+): geo=([\d.]+)x n=\d+", text, re.M):
+        res["groups"][value] = float(geo)
     for e, r in re.findall(r"isacheck: \d+ kernel\(s\), (\d+) error\(s\), (\d+) to review", text):
         res["isa_errors"] += int(e)
         res["isa_review"] += int(r)
@@ -106,7 +125,7 @@ def parse_bench(text: str) -> dict:
     return res
 
 
-def bench(run_dir: Path, candidate: str | None, gpu: int, log_path: Path) -> dict:
+def bench(run_dir: Path, candidate: str | None, gpu: int, log_path: Path, **env_extra) -> dict:
     """One official benchmark run of ``candidate`` (a path relative to the workload; None =
     the baseline self-comparison)."""
     man = manifest(run_dir)
@@ -115,7 +134,7 @@ def bench(run_dir: Path, candidate: str | None, gpu: int, log_path: Path) -> dic
     cmd = [man["python"], "evolution/benchmark/adapter.py", target]
     if candidate:
         cmd.append(candidate)
-    env = dict(os.environ, HIP_VISIBLE_DEVICES=str(gpu))
+    env = dict(os.environ, HIP_VISIBLE_DEVICES=str(gpu), **env_extra)
     try:
         out = subprocess.run(
             cmd, cwd=work, env=env, capture_output=True, text=True, timeout=BENCH_TIMEOUT
@@ -124,12 +143,12 @@ def bench(run_dir: Path, candidate: str | None, gpu: int, log_path: Path) -> dic
     except subprocess.TimeoutExpired as exc:
         text = f"TIMEOUT after {BENCH_TIMEOUT}s\n{exc.stdout or ''}"
     with open(log_path, "a") as f:
-        f.write(f"\n===== {candidate or 'baseline'} on GPU {gpu} =====\n{text}")
+        f.write(f"\n===== {candidate or 'baseline'} on GPU {gpu} {env_extra or ''} =====\n{text}")
     return parse_bench(text)
 
 
-def selfcheck(run_dir: Path) -> bool:
-    gpu = pick_gpu()
+def selfcheck(run_dir: Path, allowed=None) -> bool:
+    gpu = pick_gpu(allowed=allowed)
     res = bench(run_dir, None, gpu, run_dir / "selfcheck.log")
     ok = res["passed"] is not None and res["passed"] == res["total"]
     log(
@@ -253,9 +272,14 @@ def copy_tree(src: Path, dst: Path) -> None:
 def summarize(m: list[dict]) -> dict:
     gms = [r["geomean"] for r in m if r["geomean"] is not None]
     last = m[-1] if m else {}
+    groups = {}
+    for r in m:
+        for k, v in r.get("groups", {}).items():
+            groups.setdefault(k, []).append(v)
     return {
         "geomean_runs": gms,
         "geomean_median": statistics.median(gms) if gms else None,
+        "groups_median": {k: statistics.median(v) for k, v in groups.items()},
         "passed": last.get("passed"),
         "total": last.get("total"),
         "all_passed": all(r["passed"] is not None and r["passed"] == r["total"] for r in m),
@@ -265,19 +289,19 @@ def summarize(m: list[dict]) -> dict:
     }
 
 
-def finalize(run_dir: Path, repeat: int, compare: str | None, results: Path) -> dict:
+def finalize(run_dir: Path, repeat: int, compare: str | None, results: Path, allowed=None) -> dict:
     man = manifest(run_dir)
     out_dir = results / run_dir.name
     out_dir.mkdir(parents=True, exist_ok=True)
     measure_log = out_dir / "measure.log"
     wl, members = frontier(run_dir)
-    gpu = pick_gpu()
+    gpu = pick_gpu(allowed=allowed)
     log(f"finalize {run_dir.name}: {len(members)} frontier member(s), GPU {gpu}, x{repeat}")
     summary = {
         "run": run_dir.name,
         "task": man["task"],
         "commit": man.get("pinned_commit"),
-        "finalized_at": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()),
+        "started_at": time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime()),
         "gpu": gpu,
         "members": {},
         "compare": None,
@@ -321,6 +345,15 @@ def finalize(run_dir: Path, repeat: int, compare: str | None, results: Path) -> 
         default=None,
     )
     summary["best"] = best[0] if best else None
+    if best:
+        # consecutive calls on one prepared instance must give bit-identical outputs: catches
+        # scratch state not reset between calls (tickets, workspaces) and late races
+        r = bench(
+            run_dir, f"frontier/{best[0]}", gpu, measure_log, BENCH_REQUIRE_REPEATABLE_OUTPUTS="1"
+        )
+        best[1]["repeatable"] = r["passed"] is not None and r["passed"] == r["total"]
+        log(f"  {best[0]} repeat-call check: {'ok' if best[1]['repeatable'] else 'FAILED'}")
+    summary["finalized_at"] = time.strftime("%Y-%m-%d %H:%M UTC", time.gmtime())
     archive(run_dir, out_dir)
     (out_dir / "summary.json").write_text(json.dumps(summary, indent=1))
     (out_dir / "summary.md").write_text(render(summary))
@@ -364,7 +397,8 @@ def render(s: dict) -> str:
     lines = [
         f"# Run {s['run']} ({s['task']})",
         "",
-        f"Finalized {s['finalized_at']}, harness {str(s['commit'])[:9]}, GPU {s['gpu']}.",
+        f"Finalized {s['finalized_at']} (measured from {s.get('started_at', '?')}), "
+        f"harness {str(s['commit'])[:9]}, GPU {s['gpu']}.",
         "",
         "| candidate | geomean (median) | runs | passed | ISA errors | rocmsim errors "
         "| inline asm |",
@@ -375,6 +409,9 @@ def render(s: dict) -> str:
         rows.append((s["compare"]["name"] + " (compare)", s["compare"]))
     for name, m in rows:
         tag = " **best**" if name == s["best"] else ""
+        if m.get("groups_median"):
+            tag += " (" + ", ".join(f"{k}: {v:.4f}" for k, v in sorted(m["groups_median"].items()))
+            tag += ")"
         runs = " / ".join(fmt(g) for g in m["geomean_runs"])
         lines.append(
             f"| {name}{tag} | {fmt(m['geomean_median'])} | {runs} | "
@@ -390,6 +427,8 @@ def render(s: dict) -> str:
         f"{ss['benchmarks']} official benchmarks, skills {ss['skills'] or 'none'}",
         f"- cost: {ss['cost_usd'] if ss['cost_usd'] is not None else 'n/a'} USD",
         "",
+        f"Repeat-call check of the best candidate: {repeat_status(s)}.",
+        "",
         "Last message:",
         "",
         "> " + ss["last_text"].strip().replace("\n", "\n> ")[:3000],
@@ -399,6 +438,11 @@ def render(s: dict) -> str:
         if m.get("mechanism"):
             lines += [f"**{name}**: {m['mechanism'][:1500]}", ""]
     return "\n".join(lines)
+
+
+def repeat_status(s: dict) -> str:
+    flag = (s["members"].get(s["best"]) or {}).get("repeatable") if s["best"] else None
+    return {True: "ok", False: "FAILED", None: "not run"}[flag]
 
 
 def append_index(results: Path, s: dict) -> None:
@@ -420,6 +464,8 @@ def append_index(results: Path, s: dict) -> None:
             else f"isa {b['isa_errors']} / sim {b['sim_errors']} / asm {b['inline_asm']}"
         )
     )
+    if b is not None and b.get("repeatable") is False:
+        checks += ", NOT repeatable"
     with open(index, "a") as f:
         f.write(
             f"| {s['run']} | {s['task']} | {s['finalized_at']} | {s['best'] or '-'} | "
@@ -436,7 +482,8 @@ def main(argv=None) -> int:
         description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter
     )
     sub = p.add_subparsers(dest="cmd", required=True)
-    sub.add_parser("pick-gpu")
+    pg = sub.add_parser("pick-gpu")
+    pg.add_argument("--gpus", default=None)
     sc = sub.add_parser("selfcheck")
     sc.add_argument("run_dir", type=Path)
     fz = sub.add_parser("finalize")
@@ -444,14 +491,16 @@ def main(argv=None) -> int:
     fz.add_argument("--repeat", type=int, default=2)
     fz.add_argument("--compare", default=None, help="RUN[:MEMBER] to measure side by side")
     fz.add_argument("--results", type=Path, default=RESULTS)
+    for sp in (sc, fz):
+        sp.add_argument("--gpus", default=None, help="GPU indices to use, e.g. 0-3 or 4,5")
     a = p.parse_args(argv)
     if a.cmd == "pick-gpu":
-        print(pick_gpu())
+        print(pick_gpu(allowed=gpu_set(a.gpus)))
         return 0
     run_dir = a.run_dir if a.run_dir.is_absolute() or a.run_dir.exists() else RUNS / a.run_dir
     if a.cmd == "selfcheck":
-        return 0 if selfcheck(run_dir) else 1
-    finalize(run_dir, a.repeat, a.compare, a.results)
+        return 0 if selfcheck(run_dir, gpu_set(a.gpus)) else 1
+    finalize(run_dir, a.repeat, a.compare, a.results, gpu_set(a.gpus))
     return 0
 
 

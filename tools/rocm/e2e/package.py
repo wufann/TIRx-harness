@@ -181,7 +181,9 @@ def build(run_dir: Path, member: str, out_dir: Path, summary: dict | None = None
     result = ""
     if summary and summary["members"].get(member):
         s = summary["members"][member]
-        groups = ", ".join(f"{k} {v:.4f}" for k, v in sorted(s.get("groups_median", {}).items()))
+        groups = ", ".join(
+            f"{k} {v:.4f}" for k, v in sorted(s.get("groups_median", {}).items(), key=e2e.group_key)
+        )
         rep = {True: "ok", False: "not ok"}.get(s.get("repeatable"), "not run")
         runs = " / ".join(e2e.fmt(g) for g in s["geomean_runs"])
         result = (

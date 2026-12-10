@@ -414,6 +414,12 @@ def archive(run_dir: Path, out_dir: Path) -> None:
         copy_tree(sess, out_dir / "session")
 
 
+def group_key(item):
+    """Sort group labels numerically when they are numbers (T = 1, 8, ..., 32768)."""
+    k = item[0]
+    return (0, float(k), "") if re.fullmatch(r"-?\d+(\.\d+)?", k) else (1, 0.0, k)
+
+
 def fmt(x, spec=".4f"):
     return "-" if x is None else format(x, spec)
 
@@ -436,7 +442,9 @@ def render(s: dict) -> str:
     for name, m in rows:
         tag = " **best**" if name == s["best"] else ""
         if m.get("groups_median"):
-            tag += " (" + ", ".join(f"{k}: {v:.4f}" for k, v in sorted(m["groups_median"].items()))
+            tag += " (" + ", ".join(
+                f"{k}: {v:.4f}" for k, v in sorted(m["groups_median"].items(), key=group_key)
+            )
             tag += ")"
         runs = " / ".join(fmt(g) for g in m["geomean_runs"])
         lines.append(

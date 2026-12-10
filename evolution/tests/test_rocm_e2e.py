@@ -166,7 +166,7 @@ def test_prior_runs_carried_over(tmp_path, monkeypatch):
     (new / "worktree" / "candidates" / "t").mkdir(parents=True)
     (new / "manifest.json").write_text(json.dumps({"task": "t", "workload_dir": "candidates/t"}))
 
-    res = e2e.write_prior(new)
+    res = e2e.write_prior(new, measure=False)
     assert res["runs"] == ["old1", "old2"] and res["compare"] == "old1:m1"
     prior = new / "worktree" / "candidates" / "t" / "prior"
     assert (prior / "old1" / "m1" / "solution.py").exists()
@@ -174,5 +174,5 @@ def test_prior_runs_carried_over(tmp_path, monkeypatch):
     text = (prior / "PRIOR.md").read_text()
     assert "1.5000x (re-measured by finalize" in text and "1.2000x (reported by the agent" in text
     assert "tried LDS staging: slower" in text and "row in registers" in text
-    assert e2e.write_prior(new, "none") == {}
-    assert e2e.write_prior(new, "old2")["runs"] == ["old2"]
+    assert e2e.write_prior(new, "none", measure=False) == {}
+    assert e2e.write_prior(new, "old2", measure=False)["runs"] == ["old2"]

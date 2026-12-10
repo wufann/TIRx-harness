@@ -585,21 +585,62 @@ def _clip(v) -> str:
     return text if len(text) <= PRIOR_FIELD_CHARS else text[:PRIOR_FIELD_CHARS] + " [...]"
 
 
-def write_prior(run_dir: Path, spec: str = "auto", k: int = 3) -> dict:
+def _best_member(frontier: Path) -> str | None:
+    members = json.loads((frontier / "index.json").read_text()).get("members", [])
+    names = [m.get("name") for m in members if m.get("global_best")] + [
+        m.get("name") for m in members
+    ]
+    return next((n for n in names if n and (frontier / n / "solution.py").exists()), None)
+
+
+def write_prior(
+    run_dir: Path, spec: str = "auto", k: int = 3, measure: bool = True, allowed=None
+) -> dict:
     """Copy earlier runs' frontiers into <workload>/prior/ and write PRIOR.md there.
 
+    With ``measure`` (default) each earlier run's best member is first benchmarked once under
+    this run's harness (agent-reported numbers of old runs use other baselines / timers); runs
+    are ranked by that, failing ones dropped, and the best ``k`` kept.
     Returns {"note": sentence for the goal, "compare": RUN:MEMBER of the best prior, "runs": [...]}
     (empty when there is nothing to carry over or ``spec`` is "none")."""
     if spec == "none":
         return {}
     man = manifest(run_dir)
     only = None if spec == "auto" else [x for x in spec.split(",") if x]
-    runs = prior_runs(man["task"], run_dir.name, only)[:k]
+    runs = prior_runs(man["task"], run_dir.name, only)
     if not runs:
         return {}
     wl = run_dir / "worktree" / man["workload_dir"]
     prior = wl / "prior"
     shutil.rmtree(prior, ignore_errors=True)
+    if measure:
+        gpu = pick_gpu(allowed=allowed)
+        kept = []
+        for r in runs:
+            name = _best_member(r["frontier"])
+            if name is None:
+                continue
+            dst = prior / r["run"] / name
+            copy_tree(r["frontier"] / name, dst)
+            res = bench(run_dir, f"prior/{r['run']}/{name}", gpu, run_dir / "prior_measure.log")
+            ok = res["passed"] is not None and res["passed"] == res["total"]
+            log(
+                f"  prior {r['run']}:{name}: passed {res['passed']}/{res['total']} "
+                f"geomean {res['geomean']}"
+            )
+            shutil.rmtree(prior / r["run"], ignore_errors=True)
+            if ok and res["geomean"]:
+                r.update(
+                    score=res["geomean"],
+                    groups=res["groups"],
+                    remeasured=True,
+                    when=r["when"] + ", measured now",
+                )
+                kept.append(r)
+        runs = kept
+    runs = sorted(runs, key=lambda r: (r["score"] is None, -(r["score"] or 0)))[:k]
+    if not runs:
+        return {}
     lines = [
         f"# Earlier runs of {man['task']}",
         "",
@@ -620,7 +661,13 @@ def write_prior(run_dir: Path, spec: str = "auto", k: int = 3) -> dict:
         dst.mkdir(parents=True, exist_ok=True)
         shutil.copy2(r["frontier"] / "index.json", dst / "index.json")
         index = json.loads((r["frontier"] / "index.json").read_text())
-        how = "re-measured by finalize" if r["remeasured"] else "reported by the agent"
+        how = (
+            "measured under this run's harness"
+            if measure
+            else "re-measured by finalize"
+            if r["remeasured"]
+            else "reported by the agent"
+        )
         score = "?" if r["score"] is None else f"{r['score']:.4f}x"
         groups = ", ".join(f"{g} {v:.4f}" for g, v in sorted(r["groups"].items(), key=group_key))
         lines += [
@@ -674,13 +721,15 @@ def main(argv=None) -> int:
     pr.add_argument("run_dir", type=Path)
     pr.add_argument("--from", dest="source", default="auto", help="auto | none | RUN[,RUN]")
     pr.add_argument("--k", type=int, default=3, help="at most this many earlier runs")
+    pr.add_argument("--no-measure", action="store_true", help="rank by recorded scores")
+    pr.add_argument("--gpus", default=None)
     a = p.parse_args(argv)
     if a.cmd == "pick-gpu":
         print(pick_gpu(allowed=gpu_set(a.gpus)))
         return 0
     run_dir = a.run_dir if a.run_dir.is_absolute() or a.run_dir.exists() else RUNS / a.run_dir
     if a.cmd == "prior":
-        res = write_prior(run_dir, a.source, a.k)
+        res = write_prior(run_dir, a.source, a.k, not a.no_measure, gpu_set(a.gpus))
         print(f"NOTE: {res.get('note', '')}")
         print(f"COMPARE: {res.get('compare') or ''}")
         print(f"RUNS: {','.join(res.get('runs', []))}")

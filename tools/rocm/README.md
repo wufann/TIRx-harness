@@ -118,9 +118,10 @@ the official adapter: the reference (must pass) and zeros, stale outputs compute
 setup, and the reference plus 20x the tolerance (all must fail).
 
 Building on earlier runs (`--prior`, default `auto`): after the self-check, `e2e.py prior`
-copies the frontiers of the best earlier runs of the same task (up to 3; finalized runs from
-`$CW/results/` with re-measured scores, others from `kda_flow_runs/` with the agent's own
-numbers) into `<workload>/prior/<run>/<member>/` with each run's `index.json`, writes
+benchmarks the best member of every earlier run of the same task once under this run's
+harness (old agent-reported numbers used other baselines and timers; failing ones are
+dropped), keeps the best 3 runs (`results/` for finalized runs, else `kda_flow_runs/`) and
+copies their frontiers into `<workload>/prior/<run>/<member>/` with each run's `index.json`, writes
 `prior/PRIOR.md` (scores, mechanisms, documented dead ends), and the goal tells the agent to
 start from the strongest of them. The best prior member also becomes the default
 `--compare`. `--prior none` starts from scratch; `--prior RUN[,RUN]` picks runs. The summary

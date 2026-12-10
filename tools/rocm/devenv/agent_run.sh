@@ -34,7 +34,7 @@ else
 fi
 # carry earlier runs of the task over (their frontiers + notes in <workload>/prior/)
 if [ "$prior" != none ]; then
-  out=$($E2E prior "$R" --from "$prior")
+  out=$($E2E prior "$R" --from "$prior" ${gpus:+--gpus "$gpus"} | tee -a "$R/agent_run.log")
   note=$(sed -n 's/^NOTE: //p' <<< "$out"); best=$(sed -n 's/^COMPARE: //p' <<< "$out")
   runs=$(sed -n 's/^RUNS: //p' <<< "$out")
   if [ -n "$runs" ]; then

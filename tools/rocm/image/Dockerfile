@@ -36,6 +36,7 @@ RUN mkdir -p /opt/tirx/TIRx-harness/kda_flow_runs /opt/tirx/results /opt/tirx/lo
       /opt/tirx/.home /opt/tirx/.cache \
  && chmod 1777 /opt/tirx /opt/tirx/TIRx-harness/kda_flow_runs /opt/tirx/results \
       /opt/tirx/logs /opt/tirx/.home /opt/tirx/.cache \
+ && chmod a+rwx /opt/tirx/TIRx-harness /opt/tirx/TIRx-kernels \
  && ln -s /opt/tirx/TIRx-harness/tools/rocm/image/tirx-e2e /usr/local/bin/tirx-e2e \
  && git -C /opt/tirx/TIRx-harness log -1 --format='TIRx-harness %h %s' > /opt/tirx/IMAGE_INFO \
  && git -C /opt/tirx/TIRx-kernels log -1 --format='TIRx-kernels %h %s' >> /opt/tirx/IMAGE_INFO \

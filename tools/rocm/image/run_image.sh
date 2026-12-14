@@ -44,7 +44,8 @@ else
   fi
   # Separate mounts, not one: the runs must be under TIRx-harness/kda_flow_runs (the agents'
   # path bans cover it), and no second path may lead to them.
-  docker run -d --name "$name" \
+  # --init: an init that reaps the exited processes of detached runs (pid 1 is `sleep`)
+  docker run -d --init --name "$name" \
     --network host --ipc host --shm-size 64g \
     --device /dev/kfd --device /dev/dri \
     --group-add "$(getent group video | cut -d: -f3)" \

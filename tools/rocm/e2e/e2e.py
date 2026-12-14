@@ -214,7 +214,8 @@ def selfcheck(run_dir: Path, allowed=None) -> bool:
 
 
 def session_dir(worktree: Path) -> Path:
-    return HOST_HOME / ".claude" / "projects" / re.sub(r"[^A-Za-z0-9-]", "-", str(worktree))
+    config = Path(os.environ.get("CLAUDE_CONFIG_DIR", HOST_HOME / ".claude"))
+    return config / "projects" / re.sub(r"[^A-Za-z0-9-]", "-", str(worktree))
 
 
 def session_stats(run_dir: Path) -> dict:

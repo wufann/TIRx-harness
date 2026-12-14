@@ -155,3 +155,26 @@ $CW/TIRx-harness/tools/rocm/devenv/claude.sh
 # in Claude Code: /goal Read ../PROMPT.md and beat the baseline while passing correctness.
 ```
 
+
+## image/: the e2e flow as one image
+
+For machines without the shared `$CW` / scheduler setup (any host with MI350X / MI355X GPUs
+and docker). The image is the dev image (pinned digest) plus the three checkouts at their
+committed HEADs under `CW=/opt/tirx`, the venv, a built tvm-tirx and a pinned Claude Code;
+every devenv / e2e script runs unchanged inside it.
+
+```bash
+tools/rocm/image/build_image.sh [--tag tirx-e2e:X]          # from $CW's checkouts; no GPU needed
+tools/rocm/image/run_image.sh ~/tirx-data [--claude-env FILE] # container <user>-tirx-e2e
+docker exec -it <user>-tirx-e2e tirx-e2e selftest            # smoke, unit tests, GPU tests, check-task
+docker exec <user>-tirx-e2e tirx-e2e run fp16_gemm_floor_mi355x fp16-x1 --budget 120 --gpus 0-3
+docker exec <user>-tirx-e2e tirx-e2e status
+```
+
+`run_image.sh` bind-mounts `<data>/{kda_flow_runs,results,logs,home,cache}` (runs, results,
+logs, the Claude Code home with its sessions) and runs as the calling uid. Claude Code
+credentials never enter the image: `--claude-env` mounts a file with the `export` lines
+(`AMD_LLM_GATEWAY_KEY`, `ANTHROPIC_*`, `CLAUDE_CODE_*`) read-only, default `~/.bashrc` when it
+has them. `tirx-e2e help` lists the commands (`run`, `queue`, `status`, `finalize`,
+`package`, `new-task`, `check-task`, `selftest`, `claude`, `info`). Code changes need a new
+image: a run's worktree is made from the image's TIRx-harness commit.

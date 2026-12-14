@@ -1,0 +1,55 @@
+#!/bin/bash
+# The e2e flow inside the image container (on PATH as tirx-e2e).
+# Usage: tirx-e2e <command> [args]
+#   run <task> <name> [opts]     start an unattended run in the background (agent_run.sh options:
+#                                --budget MIN --gpus 0-3 --prior auto|none|RUN,.. --compare RUN ...)
+#   queue <file> [--gpus 0-3]    runs back to back in the background, "<task> <name> [opts]" per line
+#   status [--all]               state of the runs
+#   finalize <run> [opts]        (re)finalize a run: e2e.py finalize options
+#   package <run> [--member M]   (re)build a run's deliverable
+#   new-task <spec.py>           generate a task from a spec (tools/rocm/e2e/task_specs/)
+#   check-task <task> [--gpu N]  validate a task ("task OK")
+#   selftest [--gpu N]           tvm-tirx smoke, e2e unit tests, TIRx-kernels ROCm tests, check-task
+#   claude [args]                Claude Code with the image's settings (e.g. -p "hi")
+#   info                         commits in this image
+# Runs: /opt/tirx/TIRx-harness/kda_flow_runs/<name>, results: /opt/tirx/results/<name>/,
+# logs: /opt/tirx/logs/ (all on the host data dir given to run_image.sh).
+source /opt/tirx/TIRx-harness/tools/rocm/devenv/container_env.sh
+H=$CW/TIRx-harness
+E2E=$H/tools/rocm/e2e
+mkdir -p "$CW/logs"
+cmd=$1; shift || true
+case $cmd in
+  run)
+    [ $# -ge 2 ] || { sed -n 4,5p "$0"; exit 2; }
+    [ -e "$H/kda_flow_runs/$2" ] && { echo "run $2 exists; pick another name" >&2; exit 1; }
+    log=$CW/logs/agent_$2_$(date +%Y%m%d_%H%M%S).log
+    cd "$CW" && setsid nohup bash "$DEVENV/agent_run.sh" "$@" > "$log" 2>&1 < /dev/null &
+    echo "started run $2 ($1); log: $log" ;;
+  queue)
+    q=$(readlink -f "$1"); shift || true
+    [ -f "$q" ] || { sed -n 6p "$0"; exit 2; }
+    log=$CW/logs/queue_$(basename "$q")_$(date +%Y%m%d_%H%M%S).log
+    cd "$CW" && setsid nohup bash "$DEVENV/agent_queue.sh" "$q" "$@" > "$log" 2>&1 < /dev/null &
+    echo "started queue $(basename "$q"); log: $log" ;;
+  status) exec python3 "$E2E/e2e.py" status "$@" ;;
+  finalize)
+    run=$1; shift || true
+    cd "$CW" && exec python3 "$E2E/e2e.py" finalize "$H/kda_flow_runs/$run" "$@" ;;
+  package) exec python3 "$E2E/package.py" "$@" ;;
+  new-task) cd "$H" && exec python "$E2E/new_task.py" "$@" ;;
+  check-task) cd "$H" && exec python "$E2E/check_task.py" "$@" ;;
+  selftest)
+    gpu=
+    [ "$1" = --gpu ] && gpu=$2
+    [ -n "$gpu" ] || gpu=$(python3 "$E2E/e2e.py" pick-gpu)
+    echo "== tvm-tirx smoke" && python "$DEVENV/smoke_tvm_tirx.py" | tail -3 &&
+    echo "== e2e unit tests" && (cd "$H" && python -m pytest -q -o addopts="" evolution/tests/test_rocm_e2e.py) &&
+    echo "== TIRx-kernels ROCm tests (GPU $gpu)" &&
+      (cd "$CW/TIRx-kernels" && HIP_VISIBLE_DEVICES=$gpu python -m pytest -q -o addopts="" tests/rocm) &&
+    echo "== check-task rmsnorm_qwen38_mi355x (GPU $gpu)" &&
+      (cd "$H" && python "$E2E/check_task.py" rmsnorm_qwen38_mi355x --gpu "$gpu") ;;
+  claude) exec "$DEVENV/claude.sh" "$@" ;;
+  info) cat "$CW/IMAGE_INFO" ;;
+  *) sed -n 2,18p "$0"; [ "$cmd" = help ] || [ -z "$cmd" ] ;;
+esac

@@ -2,7 +2,7 @@
 # Start (or reuse) a container of the e2e image on a machine with MI350X / MI355X GPUs.
 # Usage: run_image.sh <data_dir> [--image IMG] [--name NAME] [--claude-env FILE] [--recreate]
 #   data_dir      host directory for kda_flow_runs/ results/ logs/ home/ cache/ (created)
-#   --image       default: the newest local tirx-e2e:* image
+#   --image       default: aigmkt/tirx:latest
 #   --name        container name (default <user>-tirx-e2e)
 #   --claude-env  file with `export` lines for Claude Code (AMD_LLM_GATEWAY_KEY, ANTHROPIC_*,
 #                 CLAUDE_CODE_*), mounted read-only; default ~/.bashrc when it has such lines
@@ -21,8 +21,8 @@ while [ $# -gt 0 ]; do
   esac
 done
 [ -n "$data" ] || { sed -n 2,10p "$0"; exit 2; }
-[ -n "$image" ] || image=$(docker images tirx-e2e --format '{{.Repository}}:{{.Tag}}' | head -1)
-[ -n "$image" ] || { echo "no tirx-e2e image here; build_image.sh or --image" >&2; exit 1; }
+image=${image:-aigmkt/tirx:latest}
+docker image inspect "$image" >/dev/null 2>&1 || { echo "no image $image here; build_image.sh or --image" >&2; exit 1; }
 claude_vars='^[[:space:]]*export[[:space:]]+(AMD_LLM_GATEWAY_KEY|ANTHROPIC_[A-Z_]+|CLAUDE_CODE_[A-Z_]+)='
 if [ -z "$env_file" ] && grep -qE "$claude_vars" ~/.bashrc 2>/dev/null; then env_file=~/.bashrc; fi
 mkdir -p "$data"/{kda_flow_runs,results,logs,home,cache}

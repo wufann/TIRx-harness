@@ -3,11 +3,11 @@
 # changes are not included). Needs docker and network access to the base image registry,
 # GitHub (tvm-ffi submodule) and claude.ai (Claude Code installer); no GPU.
 # Usage: build_image.sh [--tag TAG] [--jobs N] [-- extra docker build args]
-#   default tag: tirx-e2e:<harness short sha>
+#   default tag: aigmkt/tirx:latest (the commits are in the image label and /opt/tirx/IMAGE_INFO)
 set -eo pipefail
 HERE=$(dirname "$(readlink -f "$0")")
 CW=${CW:-$(readlink -f "$HERE/../../../..")}
-tag=; jobs=64
+tag=aigmkt/tirx:latest; jobs=64
 while [ $# -gt 0 ]; do
   case $1 in
     --tag) tag=$2; shift 2 ;;
@@ -16,7 +16,6 @@ while [ $# -gt 0 ]; do
     *) sed -n 2,7p "$0"; exit 2 ;;
   esac
 done
-[ -n "$tag" ] || tag=tirx-e2e:$(git -C "$CW/TIRx-harness" rev-parse --short HEAD)
 ctx=$(mktemp -d "${TMPDIR:-/tmp}/tirx-image.XXXXXX")
 trap 'rm -rf "$ctx"' EXIT
 for r in tvm-tirx TIRx-kernels TIRx-harness; do

@@ -164,7 +164,7 @@ committed HEADs under `CW=/opt/tirx`, the venv, a built tvm-tirx and a pinned Cl
 every devenv / e2e script runs unchanged inside it.
 
 ```bash
-tools/rocm/image/build_image.sh [--tag tirx-e2e:X]          # from $CW's checkouts; no GPU needed
+tools/rocm/image/build_image.sh [--tag aigmkt/tirx:X]      # from $CW's checkouts; no GPU needed
 tools/rocm/image/run_image.sh ~/tirx-data [--claude-env FILE] # container <user>-tirx-e2e
 docker exec -it <user>-tirx-e2e tirx-e2e selftest            # smoke, unit tests, GPU tests, check-task
 docker exec <user>-tirx-e2e tirx-e2e run fp16_gemm_floor_mi355x fp16-x1 --budget 120 --gpus 0-3
